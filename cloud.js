@@ -193,3 +193,167 @@ cloud.assistant=async function(n,id){
   }
   box.scrollIntoView({block:'nearest'})
 }
+
+cloud.openStudio=function(){
+  show('AI assistant',`
+    <form id="studio">
+      <label class="pick">
+        <input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Upload product image">
+        <img hidden alt="Product preview">
+        <b>Upload product image</b>
+        <small>JPEG, PNG or WebP · up to 5 MB</small>
+      </label>
+      <button type="button" class="link" data-skip>Generate an image from text instead</button>
+      <div hidden data-options>
+        <h2>What would you like AI to do?</h2>
+        <label>Task<select required>
+          <option value="">Choose a task</option>
+          <option value="listing">Write title and description</option>
+          <option value="keywords">Suggest keywords</option>
+          <option value="quality">Review listing quality</option>
+          <option value="competitor">Compare competitors</option>
+          <option value="growth">Plan a sales experiment</option>
+          <option value="photo">Write a photo prompt</option>
+          <option value="image">Generate a product image</option>
+          <option value="custom">Ask a custom question</option>
+        </select></label>
+        <label>Instructions<textarea maxlength="2400" placeholder="Add marketplace, verified facts or a question"></textarea></label>
+        <small data-privacy></small>
+        <button class="primary" type="submit" disabled>AI prompt</button>
+      </div>
+      <output role="status"></output>
+      <div data-result></div>
+    </form>`)
+  const form=modal.querySelector('#studio'), el=s=>form.querySelector(s)
+  const file=el('input'),preview=el('img'),options=el('[data-options]'),task=el('select'),query=el('textarea')
+  const skip=el('[data-skip]'),send=el('.primary'),status=el('output'),result=el('[data-result]')
+  let photo, original,loading=false
+  const examples={
+    listing:'Write a title and description for Meesho using visible details.',
+    keywords:'Suggest search phrases grouped by buyer intent.',
+    quality:'Review the product photo and list facts I should verify.',
+    competitor:'',growth:'Suggest one experiment to improve the listing.',
+    photo:'Write a studio photography prompt for this product.',
+    image:'Keep the same product, color and shape. Use a clean white studio background and soft natural shadows.',
+    custom:''
+  }
+  function ready(){
+    status.textContent=''
+    result.replaceChildren()
+    options.hidden=false
+    skip.hidden=!photo
+    el('.pick b').textContent=photo?'Replace product image':'Upload product image'
+    el('[data-privacy]').textContent='AI prompt sends '+(photo?'a resized copy of this photo and your instructions':'your instructions')+' to Cloudflare Workers AI. Usage charges may apply. Nothing is saved to your catalog.'
+    task.value=photo?'':'image'
+    task.disabled=!photo
+    task.onchange()
+  }
+  task.onchange=()=>{
+    send.disabled=!task.value
+    query.value=task.value==='image'&&!photo?'':examples[task.value]||''
+    query.placeholder=task.value==='competitor'?'Paste competitor listing details to compare':task.value==='image'?'Describe the product and scene':'Enter your question or instructions'
+    query.required=true
+    result.replaceChildren()
+    status.textContent=''
+  }
+  skip.onclick=()=>{
+    original=photo=null
+    file.value=''
+    preview.hidden=true
+    preview.removeAttribute('src')
+    ready()
+    query.focus()
+  }
+  file.onchange=async()=>{
+    const f=file.files[0]
+    if(!f)return
+    file.disabled=skip.disabled=true
+    options.hidden=preview.hidden=true
+    result.replaceChildren()
+    photo=original=null
+    status.textContent='Preparing photo…'
+    try{
+      if(!['image/png','image/jpeg','image/webp'].includes(f.type)||f.size>5242880)throw Error()
+      const bitmap=await createImageBitmap(f)
+      try{
+        const canvas=document.createElement('canvas')
+        const ctx=canvas.getContext('2d')
+        const resize=limit=>{
+          const ratio=Math.min(1,limit/Math.max(bitmap.width,bitmap.height))
+          canvas.width=Math.max(1,Math.round(bitmap.width*ratio))
+          canvas.height=Math.max(1,Math.round(bitmap.height*ratio))
+          ctx.fillStyle='white'
+          ctx.fillRect(0,0,canvas.width,canvas.height)
+          ctx.drawImage(bitmap,0,0,canvas.width,canvas.height)
+          return canvas.toDataURL('image/jpeg',0.88)
+        }
+        preview.src=resize(896)
+        original=preview.src.split(',')[1]
+        photo=resize(496).split(',')[1]
+        preview.hidden=false
+      }finally{bitmap.close()}
+      ready()
+      options.scrollIntoView({block:'nearest'})
+    }catch{file.value='';status.textContent='Choose a readable JPEG, PNG or WebP image up to 5 MB.'}
+    finally{file.disabled=skip.disabled=false}
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    if(loading||!task.value||!query.value.trim())return
+    const image=task.value==='image'
+    if(image&&!confirm('Generate one image with Cloudflare? Usage charges may apply.'))return
+    loading=file.disabled=skip.disabled=send.disabled=task.disabled=query.disabled=true
+    status.textContent='Working on your request…'
+    result.replaceChildren()
+    try{
+      await this.queue
+      if(this.failed)throw Error('Resolve unsaved changes and reload first.')
+      const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
+        task:task.value,input:query.value.trim(),photo:photo?(image?photo:original):undefined,confirmed:true
+      })})
+      if(!form.isConnected||!modal.open)return
+      status.textContent='Review the result before using it.'
+      if(image){
+        const img=document.createElement('img'),a=document.createElement('a')
+        img.alt='Generated product image'
+        img.src='data:image/jpeg;base64,'+response.image
+        a.href=img.src
+        a.download='comvayu-product.jpg'
+        a.textContent='Download image'
+        a.style.display='block'
+        result.append(img,a)
+        const save=document.createElement('button')
+        save.type='button'
+        save.textContent='Upload to private storage'
+        save.onclick=async()=>{
+          save.disabled=true
+          try{
+            await this.queue
+            const bytes=Uint8Array.from(atob(response.image),c=>c.charCodeAt(0))
+            const saved=await this.request('/api/images',{method:'POST',headers:{'If-Match':this.revision},body:new Blob([bytes],{type:'image/jpeg'})})
+            const link=document.createElement('input')
+            link.value=location.origin+saved.url
+            link.readOnly=true
+            link.setAttribute('aria-label','Private image link')
+            result.append(link)
+            link.select()
+            save.textContent='Saved · copy the link for your draft'
+          }catch(err){status.textContent=err.message;save.disabled=false}
+        }
+        result.append(save)
+      }else{
+        const output=document.createElement('textarea'),copy=document.createElement('button')
+        output.className='reply'
+        output.setAttribute('aria-label','Editable AI response')
+        output.value=response.answer
+        output.style.width='100%'
+        copy.type='button'
+        copy.textContent='Copy response'
+        copy.onclick=async()=>{try{await navigator.clipboard.writeText(output.value);copy.textContent='Copied'}catch{output.select()}}
+        result.append(output,copy)
+      }
+      result.scrollIntoView({block:'nearest'})
+    }catch(err){status.textContent=err.message;status.scrollIntoView({block:'nearest'})}
+    finally{loading=file.disabled=skip.disabled=send.disabled=query.disabled=false;task.disabled=!photo}
+  }
+}

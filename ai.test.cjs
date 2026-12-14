@@ -33,3 +33,29 @@ test('invalid output is rejected and image generation requires confirmation',asy
  await assert.rejects(generate('image','mug',async()=>({ok:false,status:403})),/rejected/)
  await assert.rejects(generate('image','mug',async()=>({ok:true,json:async()=>({success:true,result:{image:'AAAAAA=='}})})),/Invalid JPEG/)
 })
+test('uploaded photos go to Workers AI with the selected task and no account fields',async()=>{
+ const {withPhoto}=require('./ai.cjs')
+ process.env.CLOUDFLARE_ACCOUNT_ID='b'.repeat(32)
+ process.env.CLOUDFLARE_API_TOKEN='mock'
+ const photo='/9j/4AD/2Q=='
+ for(const task of ['listing','keywords','quality','competitor','growth','photo','custom']){
+   const result=await withPhoto(task,'Test product',photo,async(url,opts)=>{
+     assert.ok(url.endsWith('/ai/v1/chat/completions'))
+     const content=JSON.parse(opts.body).messages[1].content
+     assert.ok(content[0].text.endsWith('Test product'))
+     assert.equal(content[1].image_url.url,'data:image/jpeg;base64,'+photo)
+     return {ok:true,json:async()=>({choices:[{message:{content:'Test answer'}}]})}
+   })
+   assert.equal(result.answer,'Test answer')
+ }
+ const generated=await withPhoto('image','Studio light',photo,async(url,opts)=>{
+   assert.ok(url.endsWith('/flux-2-klein-4b'))
+   assert.equal(opts.body.get('prompt'),'Studio light')
+   assert.equal(opts.body.get('input_image_0').type,'image/jpeg')
+   return {ok:true,json:async()=>({result:{image:photo}})}
+ })
+ assert.equal(generated.image,photo)
+ const check=(ok,status)=>assert.ok(ok,String(status))
+ await assert.rejects(assist(null,{},{task:'custom',input:'test',photo},check),/503/)
+ await assert.rejects(assist(null,{},{task:'custom',input:'test',photo:'invalid',confirmed:true},check),/400/)
+})

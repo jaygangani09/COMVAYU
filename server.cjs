@@ -135,7 +135,7 @@ async function createApp(folder,invite,secure=true){
       if(route==='GET /api/ai')return send(ai.capabilities())
       if(route==='POST /api/ai'){
         check(req.headers['if-match']===user.revision,409,'Reload the current account before generating.')
-        return send(await ai.assist(redis,user,await body(req,16384),check))
+        return send(await ai.assist(redis,user,await body(req,1600000),check))
       }
       if(route==='GET /cloud.js')return send(client,'text/javascript; charset=utf-8')
       if(route==='GET /api/workspace')return send(await one('SELECT name,revision,workspace AS data FROM cv_users WHERE id=$1',user.id))

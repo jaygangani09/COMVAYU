@@ -45,4 +45,10 @@ In a signed-in workspace, open a product and select AI assistant. Review the inp
 
 The server uses OLLAMA_URL on Railway private networking and OLLAMA_MODEL (default qwen2.5:1.5b). Text has a per-account limit of 30 attempts per hour. The startup probe uses synthetic product facts. No automated cloud fallback occurs.
 
-Image studio offers private prompt writing. Text-to-image generation uses Cloudflare Workers AI with @cf/black-forest-labs/flux-1-schnell. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN on the Railway comvayu service and deploy the variables. Use a token scoped to that account with Workers AI Read and Edit. Keep credentials server-side. Cloudflare usage charges may apply. Each request requires confirmation and sends only reviewed prompt text. The limit is five attempts per account per 24-hour window. Upload the selected preview to private storage and save the request to retain it. It has no reference photo input, so treat it as a concept only.
+Image studio offers private prompt writing. Text-to-image generation uses Cloudflare Workers AI with @cf/black-forest-labs/flux-1-schnell. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN on the Railway comvayu service and deploy the variables. Use a token scoped to that account with Workers AI Read and Edit. Keep credentials server-side. Cloudflare usage charges may apply. Each request requires confirmation and sends only reviewed prompt text. The limit is five attempts per account per 24-hour window. Upload the selected preview to private storage and save the request to retain it. Review generated images for accuracy before use.
+
+## Standalone photo assistant
+
+Open AI assistant beside the marketplace filter without creating a product. Choose a JPEG, PNG or WebP up to 5 MB, then choose a task and edit the instructions. AI prompt sends the resized photo and text directly to Cloudflare Workers AI. Gemma 4 handles photo questions, FLUX.2 Klein 4B handles reference-based image generation and FLUX.1 Schnell remains available for text-only images. Image generation requires confirmation. Outputs are editable text or a downloadable preview. To retain a generated image, choose Upload to private storage. The original photo is never automatically attached to a catalog record.
+
+New request is for tracking work and attaching images. It has no AI actions.
