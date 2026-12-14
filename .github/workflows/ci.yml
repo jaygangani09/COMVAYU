@@ -40,7 +40,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node test.cjs
       - run: node --check cloud.js
-      - run: node --test server.test.cjs ai.test.cjs
+      - run: node --test server.test.cjs ai.test.cjs markets.test.cjs
       - run: node --test browser.test.cjs
       - name: Package tested dashboard
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'

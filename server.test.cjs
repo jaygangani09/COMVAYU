@@ -71,4 +71,19 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const cleared=await (await call('/api/workspace',200,c,'PUT',{data,revision:saved.revision})).json()
  await call(image.url,200,c,'DELETE',undefined,{'If-Match':cleared.revision})
  await call(image.url,404,c)
+
+ await stop()
+ process.env.MARKETPLACE_OWNER_ID=state.marketplaces.owner
+ const secret=process.env.MEESHO_BRIDGE_SECRET='t'.repeat(32)
+ await start()
+ const payload={orders:[{id:'M1',sku:'TEST',date:'2026-12-12',quantity:1,unitPrice:42,status:'Delivered'}]}
+ const stamp=String(Math.floor(Date.now()/1000))
+ const signature=require('node:crypto').createHmac('sha256',secret).update(stamp+'.'+JSON.stringify(payload)).digest('hex')
+ const headers={'x-timestamp':stamp,'x-signature':signature}
+ await call('/api/partners/meesho',400,'','POST',payload)
+ await call('/api/partners/meesho',200,'','POST',payload,headers)
+ await call('/api/partners/meesho',409,'','POST',payload,headers)
+ const synced=await (await call('/api/workspace',200,c)).json()
+ assert.ok(synced.data.orders.some(x=>x['Order ID']==='M1'))
+ assert.equal((await (await call('/api/workspace',200,c)).json()).revision,synced.revision)
 })

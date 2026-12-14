@@ -306,8 +306,36 @@ function orderResults(){
   return '<div class="grid">'+stats.map(([k,v])=>'<article class="pad"><small>'+k+'</small><h2 style="font-size:22px;overflow-wrap:anywhere">'+v+'</h2></article>').join('')+'</div><p>Delivered value uses quantity × unit price before fees, taxes and settlement adjustments.</p>'+
     (items.length?'<article class="scroll" style="margin-top:15px"><table><thead><tr>'+['Date','Order ID','Marketplace','SKU','Product','Status','Qty','Unit price','Line value'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+items.map(r=>'<tr>'+[r.Date,r['Order ID'],r.Marketplace,r.SKU,catalog.get(productKey(r.Marketplace,r.SKU))?.Product||'Unmatched',r.Status,r.Quantity,inr(+r['Unit price']),inr(total(r)/100)].map(x=>'<td>'+E(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></article>':'<article class="pad" style="margin-top:16px"><h2>'+((d.orders||[]).length?'No matching orders':'Import your first marketplace report')+'</h2><p>Use Import CSV to match columns, check for errors and preview the rows before saving.</p></article>')
 }
+function marketPanel(){
+  if(!hosted||!cloud.markets)return ''
+  const {enabled,owner,results}=cloud.markets
+  const channels=[['Amazon','Orders and new-condition offers'],['Flipkart','Shipment orders'],['Meesho','Partner feed only']]
+  return '<article class="pad" style="margin-top:20px"><h2>Marketplace connections</h2><div class="row wrap">'+channels.map(([name,info])=>
+    '<div><b>'+name+'</b><small>'+info+'</small><p>'+E(enabled[name]?results[name]||(name==='Meesho'?'Awaiting feed':'Awaiting first sync'):'Not configured')+'</p>'+
+    (name==='Amazon'&&enabled.Amazon&&results['Amazon prices']?'<small>'+E(results['Amazon prices'])+'</small>':'')+'</div>').join('')+
+    '</div><details><summary>Developer setup · workspace '+E(owner)+'</summary><p>Set MARKETPLACE_OWNER_ID to this workspace ID and configure seller credentials on the server. Amazon and Flipkart check the past seven days every 15 minutes. Amazon rotates through 15 SKUs per check. Meesho requires a signed partner feed. Reload after saving to see new data. CSV imports work without an account connection.</p></details>'+E(cloud.syncError||'')+'</article>'
+}
+function pricePlan(product,id){
+  const sellers=new Map()
+  const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})
+  for(const x of d[2]){
+    if(!id||x['Product reference']!==id||!x.Seller||!x.Observed||x.Observed>today||!(Date.parse(today)-Date.parse(x.Observed)<=30*86400000)||!(+x.Price>0&&Number.isFinite(+x.Price)))continue
+    const k=lower(x.Seller)
+    if(!sellers.has(k)||sellers.get(k).Observed<x.Observed)sellers.set(k,x)
+  }
+  const prices=[...sellers.values()].map(x=>+x.Price).sort((a,b)=>a-b)
+  const half=Math.floor(prices.length/2)
+  const median=prices.length?(prices[half]+prices[Math.floor((prices.length-1)/2)])/2:null
+  const floor=Math.round(+product.Cost*100)+Math.round(+product.Fees*100)
+  const current=Math.round(+product.Price*100)
+  const target=Math.max(floor,median===null?current:Math.round(median*100))
+  return ['Current INR '+(current/100).toFixed(2),'Break-even INR '+(floor/100).toFixed(2)+' (cost + fees only)',
+    median===null?'No recent competitors. Hold unless below break-even.':'30-day median INR '+median.toFixed(2)+' from '+prices.length+' sellers, latest per seller.',
+    'Test price INR '+(target/100).toFixed(2),'After entered costs INR '+((target-floor)/100).toFixed(2)].join('\n')
+}
+
 function ordersView(){
-  return `<article class="row wrap pad" style="margin-top:20px"><div class="flex wrap">
+  return `${marketPanel()}<article class="row wrap pad" style="margin-top:20px"><div class="flex wrap">
   <input placeholder="Search order ID or SKU" aria-label="Search orders" value="${E(q)}" oninput="q=this.value;document.querySelector('#orderResults').innerHTML=orderResults()">
   <select aria-label="Order status" onchange="filter=this.value;render()">${opt(orderStates,filter,'All statuses')}</select>
   <label>From<input type="date" value="${E(orderFrom)}" onchange="orderFrom=this.value;render()"></label>

@@ -6,3 +6,5 @@
 !Dockerfile
 !package*.json
 !ai.cjs
+
+!markets.cjs

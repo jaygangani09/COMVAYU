@@ -69,6 +69,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
     await visible('Saved')
   }
   await click('Orders')
+  await visible('Marketplace connections')
   const orders='Order ID,SKU,Date,Quantity,Unit price,Status,Address\nO1,C1,2026-01-02,2,249.50,Delivered,Private'
   await importRows(orders,1)
   await visible('₹499')

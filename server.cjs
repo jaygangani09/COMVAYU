@@ -62,6 +62,7 @@ async function createApp(folder,invite,secure=true){
     CREATE TABLE IF NOT EXISTS cv_users(
       id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text UNIQUE NOT NULL, salt text NOT NULL,
       digest bytea NOT NULL, revision text NOT NULL, workspace jsonb);
+    ALTER TABLE cv_users ADD COLUMN IF NOT EXISTS market_feed jsonb;
     CREATE TABLE IF NOT EXISTS cv_images(
       id text PRIMARY KEY, owner bigint NOT NULL REFERENCES cv_users(id), mime text NOT NULL,
       bytes integer NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
@@ -78,6 +79,81 @@ async function createApp(folder,invite,secure=true){
     }catch(err){await client.query('ROLLBACK');throw err}
     finally{client.release()}
   }
+  const markets=require('./markets.cjs')
+  const env=process.env
+  const account=env.MARKETPLACE_OWNER_ID
+  const enabled={
+    Amazon:!!(account&&env.AMAZON_CLIENT_ID&&env.AMAZON_CLIENT_SECRET&&env.AMAZON_REFRESH_TOKEN),
+    Flipkart:!!(account&&env.FLIPKART_APP_ID&&env.FLIPKART_APP_SECRET),
+    Meesho:!!(account&&env.MEESHO_BRIDGE_SECRET?.length>=32)
+  }
+  const statusKey='cv:market:'+account
+  const status=(name,message)=>redis.hSet(statusKey,name,message+' · '+new Date().toISOString().slice(0,16)+' UTC')
+  async function stage(name,batch){
+    await locked(account,async(current,query)=>{
+      check(current,409,'Check workspace configuration')
+      const previous=(await query('SELECT market_feed FROM cv_users WHERE id=$1',account)).rows[0].market_feed
+      const feed=markets.combine(previous||{},batch)
+      check(Buffer.byteLength(JSON.stringify(feed))<3900000,413,'Sync batch too large')
+      const preview=markets.merge(JSON.parse(current.workspace),feed)
+      check(valid(preview)&&Buffer.byteLength(JSON.stringify(preview))<3900000,409,'Check workspace capacity')
+      await query('UPDATE cv_users SET market_feed=$1 WHERE id=$2',JSON.stringify(feed),account)
+    })
+    await status(name,(batch.orders||[]).length+' lines · '+(batch.offers||[]).length+' offers')
+  }
+  async function sync(){
+    if(!(enabled.Amazon||enabled.Flipkart))return
+    if(!await redis.set(statusKey+':lease','1',{NX:true,EX:840}))return
+    const owner=await one('SELECT workspace FROM cv_users WHERE id=$1',account)
+    if(!owner)return
+    const from=new Date(Date.now()-7*86400000).toISOString()
+    async function run(name,read){
+      try{await stage(name,await read())}
+      catch{await status(name,'Sync failed · check credentials, data and capacity')}
+    }
+    if(enabled.Flipkart)await run('Flipkart',()=>markets.flipOrders(env,from))
+    if(enabled.Amazon){
+      let headers
+      await run('Amazon',async()=>{
+        headers=await markets.amazonToken(env)
+        return markets.amazonOrders(headers,from)
+      })
+      const skus=[...new Set((owner.workspace?.[1]||[]).filter(p=>p.Marketplace==='Amazon'&&p.SKU.trim()).map(p=>p.SKU.trim()))]
+      if(headers&&skus.length){
+        const start=Number(await redis.get(statusKey+':cursor'))%skus.length
+        const batch=skus.slice(start).concat(skus.slice(0,start)).slice(0,15)
+        let failed=0,offers=[]
+        for(const sku of batch){
+          try{offers.push(...(await markets.amazonOffers(headers,[sku])).offers)}catch{failed++}
+          await new Promise(resolve=>setTimeout(resolve,1100))
+        }
+        await run('Amazon prices',async()=>({offers}))
+        if(failed)await status('Amazon prices',offers.length+' offers · '+failed+' SKUs failed')
+        await redis.set(statusKey+':cursor',String(start+batch.length))
+      }
+    }
+  }
+  async function workspace(user){
+    const state=await one('SELECT name,revision,workspace AS data,market_feed FROM cv_users WHERE id=$1',user.id)
+    if(state.market_feed&&user.id===account){
+      await locked(account,async(current,query)=>{
+        const feed=(await query('SELECT market_feed FROM cv_users WHERE id=$1',account)).rows[0].market_feed
+        state.data=JSON.parse(current.workspace)
+        state.revision=current.revision
+        if(!feed)return
+        const next=markets.merge(JSON.parse(current.workspace),feed)
+        const data=JSON.stringify(next)
+        if(!valid(next)||Buffer.byteLength(data)>=3900000){state.syncError='Sync paused. Check available workspace space.';return}
+        if(!require('node:util').isDeepStrictEqual(next,state.data))state.revision=token()
+        state.data=next
+        await query('UPDATE cv_users SET workspace=$1,revision=$2,market_feed=NULL WHERE id=$3',data,state.revision,account)
+      })
+    }
+    delete state.market_feed
+    state.marketplaces={owner:user.id,enabled:user.id===account?enabled:{},results:user.id===account?await redis.hGetAll(statusKey):{}}
+    return state
+  }
+
   const session=digest=>'cv:session:'+digest.toString('hex')
 
   const read=f=>fs.readFileSync(path.join(__dirname,f),'utf8')
@@ -99,6 +175,17 @@ async function createApp(folder,invite,secure=true){
       const sid=hash(req.headers.cookie?.match(/(?:^|; *)cv_session=([a-f0-9]{64})(?:;|$)/)?.[1]||'')
       const cookie=(v,age)=>res.setHeader('Set-Cookie','cv_session='+v+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''))
 
+      if(route==='POST /api/partners/meesho'){
+        check(enabled.Meesho,404,'Unavailable')
+        const sig=req.headers['x-signature']
+        let batch
+        const raw=await body(req,250000,true)
+        try{batch=markets.partner(env.MEESHO_BRIDGE_SECRET,req.headers['x-timestamp'],sig,raw)}
+        catch{check(false,400,'Invalid signed feed')}
+        check(await redis.set(statusKey+':seen:'+sig,'1',{NX:true,EX:610}),409,'Duplicate feed')
+        try{await stage('Meesho',batch)}catch(e){await redis.del(statusKey+':seen:'+sig);throw e}
+        return send({ok:true})
+      }
       if(req.method!=='GET'){
         check(req.headers['x-comvayu']==='1' && (!req.headers.origin || req.headers.origin===(secure?'https://':'http://')+req.headers.host),403,'Request blocked')
       }
@@ -150,7 +237,7 @@ async function createApp(folder,invite,secure=true){
         return send(await ai.assist(redis,user,await body(req,1600000),check))
       }
       if(route==='GET /cloud.js')return send(client,'text/javascript; charset=utf-8')
-      if(route==='GET /api/workspace')return send(await one('SELECT name,revision,workspace AS data FROM cv_users WHERE id=$1',user.id))
+      if(route==='GET /api/workspace')return send(await workspace(user))
       if(route==='PUT /api/workspace'){
         const payload=await body(req,4*MB)
         check(valid(payload?.data),400,'Invalid workspace or missing product reference.')
@@ -204,6 +291,12 @@ async function createApp(folder,invite,secure=true){
       send({error:e.status?e.message:'Unable to complete request.'})
     }
   })
+  if(enabled.Amazon||enabled.Flipkart){
+    const poll=()=>sync().catch(()=>console.warn('Marketplace poll interrupted'))
+    const timer=setInterval(poll,900000)
+    server.once('listening',poll)
+    server.once('close',()=>clearInterval(timer))
+  }
   server.on('close',()=>{redis.destroy();pool.end()})
   if(process.env.OLLAMA_URL){
     ai.generate('listing','Product: blue cotton shirt, Marketplace: Shopify').then(result=>{

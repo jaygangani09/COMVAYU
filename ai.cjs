@@ -1,4 +1,5 @@
 const tasks={
+  pricing:['Explain the supplied INR test price, current price and cost floor. Do not generate any other price or claim sales results. Mention weak or dated competitor evidence and one metric to monitor.',['Reasoning','Risk','How to test']],
   listing:['Write a concise marketplace title and a two-sentence description. Include the supplied keyword naturally. Use only the product facts. Never invent a feature or borrow competitor claims.',['Title','Description']],
   keywords:['Suggest three relevant search phrases grounded in the product. Do not claim search volumes, sales or ranks.',['Primary keyword','Other phrases','Reason']],
   competitor:['Compare the product against the supplied competitor observations. Identify a concrete difference and one way to improve this listing.',['Difference','Suggested change']],

@@ -42,3 +42,10 @@ assert.equal(preview([orderColumns,line.map(v=>v==='2026-02-28'?'2026-02-30':v)]
 assert.equal(preview([[...orderColumns,'Marketplace'],[...line,'Amazon']]).errors.length,1)
 go(8)
 `)
+
+check({},`
+const priceInput={Price:'350',Cost:'150',Fees:'40'}
+d[2]=[100,150,180].map((Price,i)=>({Price,Seller:String(i),'Product reference':'p',Observed:new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})}))
+assert.ok(pricePlan(priceInput,'p').includes('Test price INR 190.00'))
+assert.ok(pricePlan(priceInput,'other').includes('Test price INR 350.00'))
+`)

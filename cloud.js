@@ -8,6 +8,8 @@ const cloud={
   },
   async start(){
     const state=await this.request('/api/workspace')
+    this.markets=state.marketplaces
+    this.syncError=state.syncError
     this.name=state.name
     this.revision=state.revision
     return state.data||{1:[],2:[],3:[],4:[],6:[],7:[],history:[]}
@@ -103,7 +105,7 @@ cloud.assistant=async function(n,id){
   try{settings=await this.request('/api/ai')}catch(e){box.textContent=e.message;return}
   if(!box.isConnected)return
   const tasks=n===4?{photo:'Improve photo prompt',image:'Generate concept image'}:
-    {listing:'Write title and description',keywords:'Suggest keywords',quality:'Review listing quality',competitor:'Compare competitors',growth:'Plan a sales experiment'}
+    {listing:'Write title and description',pricing:'Recommend a price',keywords:'Suggest keywords',quality:'Review listing quality',competitor:'Compare competitors',growth:'Plan a sales experiment'}
   box.innerHTML='<div class="note"><h2>AI assistant</h2><label>Task<select>'+Object.entries(tasks).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')+'</select></label><p></p><label>Review details to send<textarea rows="6" maxlength="2600"></textarea></label><button type="button" class="primary">Generate draft</button><div role="status" aria-live="polite"></div></div>'
   const select=box.querySelector('select'), note=box.querySelector('p'), input=box.querySelector('textarea'), run=box.querySelector('button'), output=box.querySelector('[role=status]')
   const fields=(obj,keys)=>keys.filter(k=>obj[k]).map(k=>k+': '+String(obj[k]).slice(0,330)).join('\n')
@@ -117,10 +119,20 @@ cloud.assistant=async function(n,id){
     if(['competitor','growth'].includes(task)){
       info+='\n'+fields(p,['Price'])+'\n'+peers.map(x=>'Competitor · '+fields(x,['Listing title','Price','Attributes','Keywords'])).join('\n')
     }
+    let blocked=false
+    if(task==='pricing'){
+      const valid=v=>/^\d{1,8}(\.\d{1,2})?$/.test(String(v??'').trim())
+      blocked=!valid(r.Price)||!+r.Price||!valid(r.Cost)||!valid(r.Fees)
+      info=blocked?'Enter price, cost and fees in INR first. Use 0 for no fees.':pricePlan(r,id)
+    }
     input.value=(image&&r.Prompt?r.Prompt:info).trim().slice(0,2600)
     note.textContent=image?(settings.image?'Cloudflare Workers AI · FLUX.1 Schnell · Usage charges may apply. Only the text below is sent. Review the concept for accuracy before use.':'Cloudflare images are off. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Railway.'):('Private Ollama · '+settings.model+' · Verify facts and marketplace requirements before saving.')
     run.disabled=image?!settings.image:!settings.text
     if(task==='competitor'&&!peers.length){note.textContent='Save this product and add a linked competitor first.';run.disabled=true}
+    if(task==='pricing'){
+      run.disabled=blocked||!settings.text
+      note.textContent='Review the calculated price below. Ollama can explain the trade-offs. No store prices will change.'+(!settings.text?' Private AI is offline.':'')
+    }
     run.textContent=image?'Generate with Cloudflare':'Generate draft'
     output.replaceChildren()
   }

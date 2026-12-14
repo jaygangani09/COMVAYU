@@ -1,1 +1,1 @@
-{"name":"comvayu","version":"0.2.0","private":true,"scripts":{"start":"node server.cjs","test":"node test.cjs && node --test server.test.cjs ai.test.cjs"},"dependencies":{"pg":"^8.23.1","redis":"^5.12.5"},"devDependencies":{"playwright-core":"^1.56.1"}}
+{"name":"comvayu","version":"0.2.0","private":true,"scripts":{"start":"node server.cjs","test":"node test.cjs && node --test server.test.cjs ai.test.cjs markets.test.cjs"},"dependencies":{"pg":"^8.23.1","redis":"^5.12.5"},"devDependencies":{"playwright-core":"^1.56.1"}}
