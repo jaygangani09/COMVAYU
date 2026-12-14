@@ -1,5 +1,5 @@
 const http = require('node:http')
-const { DatabaseSync } = require('node:sqlite')
+
 const { randomBytes, scrypt, timingSafeEqual, createHash } = require('node:crypto')
 const derive = require('node:util').promisify(scrypt)
 const fs = require('node:fs')
@@ -33,26 +33,45 @@ async function body(req, limit, binary=false) {
   if(binary)return data
   try{return JSON.parse(data)}catch{check(false,400,'Invalid JSON')}
 }
-function createApp(file,invite,secure=true){
-  const db=new DatabaseSync(file)
-  db.exec(`
-    PRAGMA foreign_keys=ON;
-    PRAGMA journal_mode=WAL;
-    CREATE TABLE IF NOT EXISTS users(
-      id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, salt TEXT NOT NULL, digest BLOB NOT NULL,
-      revision TEXT NOT NULL, workspace TEXT);
-    CREATE TABLE IF NOT EXISTS sessions(
-      digest BLOB PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS images(
-      id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id), mime TEXT NOT NULL, content BLOB NOT NULL);
-    CREATE INDEX IF NOT EXISTS image_owner ON images(owner);
+const {Pool}=require('pg')
+const {createClient}=require('redis')
+async function createApp(folder,invite,secure=true){
+  if(!process.env.DATABASE_URL || !process.env.REDIS_URL)throw Error('DATABASE_URL and REDIS_URL required')
+  fs.mkdirSync(folder,{recursive:true})
+  const pool=new Pool({connectionString:process.env.DATABASE_URL,max:6,connectionTimeoutMillis:5000,statement_timeout:10000})
+  const redis=createClient({url:process.env.REDIS_URL,disableOfflineQueue:true})
+  redis.on('error',()=>console.error('Redis connection interrupted'))
+  pool.on('error',()=>console.error('Postgres connection interrupted'))
+  const sql=(query,...params)=>pool.query(query,params)
+  const one=async(...args)=>(await sql(...args)).rows[0]
+  await redis.connect()
+  await sql(`
+    CREATE TABLE IF NOT EXISTS cv_users(
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text UNIQUE NOT NULL, salt text NOT NULL,
+      digest bytea NOT NULL, revision text NOT NULL, workspace jsonb);
+    CREATE TABLE IF NOT EXISTS cv_images(
+      id text PRIMARY KEY, owner bigint NOT NULL REFERENCES cv_users(id), mime text NOT NULL,
+      bytes integer NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS cv_image_owner ON cv_images(owner);
   `)
-  const sql=s=>db.prepare(s)
+  async function locked(owner,work){
+    const client=await pool.connect()
+    try{
+      await client.query('BEGIN')
+      const current=(await client.query('SELECT revision,workspace::text FROM cv_users WHERE id=$1 FOR UPDATE',[owner])).rows[0]
+      const result=await work(current,(query,...args)=>client.query(query,args))
+      await client.query('COMMIT')
+      return result
+    }catch(err){await client.query('ROLLBACK');throw err}
+    finally{client.release()}
+  }
+  const session=digest=>'cv:session:'+digest.toString('hex')
+
   const read=f=>fs.readFileSync(path.join(__dirname,f),'utf8')
   const dashboard=read('index.html').replace('<script>','<script>window.requireCloud=true</script><script src="/cloud.js"></script><script>')
   const login=read('login.html'), client=read('cloud.js')
   let busy=0
-  const attempts=new Map()
+
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
@@ -66,13 +85,16 @@ function createApp(file,invite,secure=true){
       const route=req.method+' '+req.url
       const sid=hash(req.headers.cookie?.match(/(?:^|; *)cv_session=([a-f0-9]{64})(?:;|$)/)?.[1]||'')
       const cookie=(v,age)=>res.setHeader('Set-Cookie','cv_session='+v+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''))
-      const now=Date.now()
+
       if(req.method!=='GET'){
         check(req.headers['x-comvayu']==='1' && (!req.headers.origin || req.headers.origin===(secure?'https://':'http://')+req.headers.host),403,'Request blocked')
       }
-      if(route==='GET /health')return send({ok:sql('SELECT 1 AS ok').get().ok===1})
+      if(route==='GET /health'){
+        await Promise.all([sql('SELECT 1'),redis.ping(),fs.promises.access(folder,fs.constants.W_OK)])
+        return send({ok:true})
+      }
       if(route==='POST /api/logout'){
-        sql('DELETE FROM sessions WHERE digest=?').run(sid)
+        await redis.del(session(sid))
         cookie('',0)
         return send({ok:true})
       }
@@ -81,70 +103,81 @@ function createApp(file,invite,secure=true){
         const input=await body(req,4096)
         const name=String(input?.name||'').trim().toLowerCase()
         check(/^[a-z0-9._-]{3,48}$/.test(name)&&typeof input.password==='string'&&input.password.length>=12&&input.password.length<=256,400,'Use a valid username and a password of 12–256 characters.')
-        for(const [key,a] of attempts)if(a.until<now)attempts.delete(key)
-        const a=attempts.get(name)||{count:0,until:now+600000}
-        attempts.set(name,a)
-        check(++a.count<=10 && busy<3 && attempts.size<5000,429,'Too many attempts. Try again later.')
+        const limit='cv:attempts:'+name
+        const [attempts]=await redis.multi().incr(limit).expire(limit,600,'NX').exec()
+        check(attempts<=10 && busy<3,429,'Too many attempts. Try again later.')
+
         if(signup)check(invite && timingSafeEqual(hash(invite),hash(String(input.invite||''))),403,'A valid workspace invitation is required.')
-        const old=sql('SELECT id,salt,digest FROM users WHERE name=?').get(name)
+        const old=await one('SELECT id,salt,digest FROM cv_users WHERE name=$1',name)
         const salt=old?.salt||token()
         let digest
         busy++
         try{digest=await derive(input.password,salt,64,{N:32768,r:8,p:3,maxmem:64*MB})}finally{busy--}
         let owner=old?.id
         if(signup){
-          const result=sql('INSERT OR IGNORE INTO users(name,salt,digest,revision) VALUES(?,?,?,?)').run(name,salt,digest,token())
-          check(result.changes,409,'Username already registered.')
-          owner=result.lastInsertRowid
+          const result=await one('INSERT INTO cv_users(name,salt,digest,revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id',name,salt,digest,token())
+          check(result,409,'Username already registered.')
+          owner=result.id
+
         }else check(old&&timingSafeEqual(digest,old.digest),401,'Incorrect username or password.')
-        attempts.delete(name)
+
         const key=token()
-        sql('DELETE FROM sessions WHERE expires<=? OR digest=?').run(now,sid)
-        sql('INSERT INTO sessions VALUES(?,?,?)').run(hash(key),owner,now+lifetime*1000)
+        await redis.multi().del(limit).del(session(sid)).set(session(hash(key)),String(owner),{EX:lifetime}).exec()
+
         cookie(key,lifetime)
         return send({ok:true})
       }
-      const user=sql('SELECT u.id,u.name,u.revision FROM sessions s JOIN users u ON s.owner=u.id WHERE s.digest=? AND expires>?').get(sid,now)
+      const owner=await redis.get(session(sid))
+      const user=owner && await one('SELECT id,name,revision FROM cv_users WHERE id=$1',owner)
       if(route==='GET /'||route==='GET /index.html')return send(user?dashboard:login,'text/html; charset=utf-8')
       check(user,401,'Session expired. Sign in again.')
       if(route==='GET /cloud.js')return send(client,'text/javascript; charset=utf-8')
-      if(route==='GET /api/workspace')return send({name:user.name,revision:user.revision,data:JSON.parse(sql('SELECT workspace FROM users WHERE id=?').get(user.id).workspace)})
+      if(route==='GET /api/workspace')return send(await one('SELECT name,revision,workspace AS data FROM cv_users WHERE id=$1',user.id))
       if(route==='PUT /api/workspace'){
         const payload=await body(req,4*MB)
         check(valid(payload?.data),400,'Invalid workspace or missing product reference.')
         const revision=token()
-        const result=sql('UPDATE users SET workspace=?,revision=? WHERE id=? AND revision=?').run(JSON.stringify(payload.data),revision,user.id,String(payload.revision))
-        check(result.changes,409,'Workspace changed in another tab. Download your changes before reloading.')
+        const result=await sql('UPDATE cv_users SET workspace=$1,revision=$2 WHERE id=$3 AND revision=$4',JSON.stringify(payload.data),revision,user.id,String(payload.revision))
+        check(result.rowCount,409,'Workspace changed in another tab. Download your changes before reloading.')
         return send({revision})
       }
 
       if(route==='GET /api/images'){
-        return send(sql('SELECT id,length(content) AS bytes FROM images WHERE owner=? ORDER BY rowid DESC').all(user.id))
+        return send((await sql('SELECT id,bytes FROM cv_images WHERE owner=$1 ORDER BY created_at DESC',user.id)).rows)
       }
       if(route==='POST /api/images'){
         const bytes=await body(req,5*MB,true)
         const mime=bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'?'image/png':bytes.subarray(0,3).toString('hex')==='ffd8ff'?'image/jpeg':bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP'?'image/webp':null
         check(mime,415,'Choose a PNG, JPEG or WebP image.')
         check(req.headers['if-match']===user.revision,409,'Reload this workspace before uploading.')
-        check(sql('SELECT coalesce(sum(length(content)),0) AS used FROM images WHERE owner=?').get(user.id).used+bytes.length<=50*MB,413,'Image quota reached (50 MB).')
         const id=token()
-        sql('INSERT INTO images VALUES(?,?,?,?)').run(id,user.id,mime,bytes)
+        await locked(user.id,async(current,query)=>{
+          check(current.revision===user.revision,409,'Reload before uploading.')
+          const usage=await query('SELECT COALESCE(sum(bytes),0) AS used FROM cv_images WHERE owner=$1',user.id)
+          check(Number(usage.rows[0].used)+bytes.length<=50*MB,413,'Image quota reached (50 MB).')
+          await query('INSERT INTO cv_images(id,owner,mime,bytes) VALUES($1,$2,$3,$4)',id,user.id,mime,bytes.length)
+          await fs.promises.writeFile(path.join(folder,id),bytes,{flag:'wx',mode:0o600})
+        })
+
         return send({url:'/api/images/'+id})
       }
       const image=req.url.match(/^\/api\/images\/([a-f0-9]{64})$/)
 
       if(image && req.method==='DELETE'){
-        const current=sql('SELECT workspace,revision FROM users WHERE id=?').get(user.id)
-        check(req.headers['if-match']===current.revision,409,'Reload your workspace first.')
-        check(!current.workspace?.includes(image[1]),409,'This image is still linked to a record.')
-        check(sql('DELETE FROM images WHERE id=? AND owner=?').run(image[1],user.id).changes,404,'Image unavailable')
+        await locked(user.id,async(current,query)=>{
+          check(req.headers['if-match']===current.revision,409,'Reload your workspace first.')
+          check(!current.workspace?.includes(image[1]),409,'This image is still linked to a record.')
+          check((await query('DELETE FROM cv_images WHERE id=$1 AND owner=$2',image[1],user.id)).rowCount,404,'Image unavailable')
+        })
+        await fs.promises.unlink(path.join(folder,image[1]))
+
         return send({ok:true})
       }
       if(image && req.method==='GET'){
-        const row=sql('SELECT mime,content FROM images WHERE id=? AND owner=?').get(image[1],user.id)
+        const row=await one('SELECT mime FROM cv_images WHERE id=$1 AND owner=$2',image[1],user.id)
         check(row,404,'Image unavailable')
         res.setHeader('Cross-Origin-Resource-Policy','same-origin')
-        return send(Buffer.from(row.content),row.mime)
+        return send(await fs.promises.readFile(path.join(folder,image[1])),row.mime)
       }
       check(false,404,'Not found')
     }catch(e){
@@ -153,13 +186,14 @@ function createApp(file,invite,secure=true){
       send({error:e.status?e.message:'Unable to complete request.'})
     }
   })
-  server.on('close',()=>db.close())
+  server.on('close',()=>{redis.destroy();pool.end()})
   return server
 }
 module.exports={createApp}
 if(require.main===module){
   const prod=process.env.NODE_ENV==='production'
   if(prod && !fs.readFileSync('/proc/self/mountinfo','utf8').includes(' /data '))throw Error('Persistent /data mount required')
-  createApp(prod?'/data/comvayu.sqlite':'./local.sqlite',process.env.COMVAYU_INVITE,prod)
-    .listen(Number(process.env.PORT||8080),prod?'0.0.0.0':'127.0.0.1',()=>console.log('COMVAYU ready'))
+  createApp(prod?'/data/images':'./local-images',process.env.COMVAYU_INVITE,prod)
+    .then(server=>server.listen(Number(process.env.PORT||8080),prod?'0.0.0.0':'127.0.0.1',()=>console.log('COMVAYU ready with PostgreSQL and Redis')))
+    .catch(e=>{console.error('Startup failed',e.code||e.name);process.exit(1)})
 }

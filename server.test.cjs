@@ -3,10 +3,13 @@ const assert=require('node:assert/strict')
 const test=require('node:test')
 const fs=require('node:fs')
 const dir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'comvayu-'))
-const file=dir+'/test.sqlite'
+const file=dir+'/images'
+if(!process.env.TEST_DATABASE_URL?.endsWith('/comvayu_test') || !process.env.TEST_REDIS_URL)throw Error('Use isolated test services')
+process.env.DATABASE_URL=process.env.TEST_DATABASE_URL
+process.env.REDIS_URL=process.env.TEST_REDIS_URL
 let server,url
 async function start(){
-  server=createApp(file,'invite')
+  server=await createApp(file,'invite')
   await new Promise(ok=>server.listen(0,'127.0.0.1',ok))
   url='http://127.0.0.1:'+server.address().port
 }
@@ -19,7 +22,8 @@ async function call(path,status,cookie='',method='GET',payload,extra={}){
 test('private cloud storage survives restart and separates accounts',async t=>{
  await start()
  t.after(async()=>{if(server.listening)await stop();fs.rmSync(dir,{recursive:true})})
- const login={name:'alice',password:'test-password-long',invite:'invite'}
+ await call('/health',200)
+ const login={name:'a'+Date.now(),password:'test-password-long',invite:'invite'}
  assert.match(await (await call('/',200)).text(),/Welcome back/)
  await call('/api/workspace',401)
  await call('/server.cjs',401)
@@ -38,7 +42,7 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const image=await (await call('/api/images',200,a,'POST',png,{'If-Match':state.revision})).json()
  await call('/api/workspace',200,a,'PUT',{...state,data})
  await call('/api/workspace',409,a,'PUT',{...state,data})
- const b=(await call('/api/signup',200,'','POST',{...login,name:'bob'})).headers.get('set-cookie').split(';')[0]
+ const b=(await call('/api/signup',200,'','POST',{...login,name:'b'+Date.now()})).headers.get('set-cookie').split(';')[0]
  assert.equal((await (await call('/api/workspace',200,b)).json()).data,null)
  assert.deepEqual(await (await call('/api/images',200,b)).json(),[])
  await call(image.url,404,b)

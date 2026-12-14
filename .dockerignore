@@ -4,3 +4,4 @@
 !cloud.js
 !server.cjs
 !Dockerfile
+!package*.json
