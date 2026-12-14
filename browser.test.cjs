@@ -78,7 +78,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await importRows(orders,0)
   await importRows(orders.replace('Delivered','Returned'),1)
   await p.getByRole('cell',{name:'Returned',exact:true}).waitFor()
-  const saved=await (await p.request.get('/api/workspace',{headers:{'x-comvayu':'1'}})).json()
+  const saved=await (await p.request.get(new URL('/api/workspace',p.url()).href)).json()
   assert.equal(saved.data.orders.length,1)
   assert.equal(saved.data.orders[0].Status,'Returned')
   assert.ok(!JSON.stringify(saved.data).includes('Private'))
