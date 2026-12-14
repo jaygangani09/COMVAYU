@@ -57,7 +57,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await field('Price').fill('155')
   await field('Cost').fill('150')
   await field('Fees').fill('20')
-  await p.locator('#editor').getByRole('button',{name:'AI assistant'}).click()
+  await p.getByRole('dialog').getByRole('button',{name:'AI assistant'}).click()
   await p.locator('#promptBox select').selectOption('pricing')
   await click('Generate draft')
   await visible('Copy recommendations')
