@@ -3,6 +3,6 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=8080
 COPY package*.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-COPY markets.cjs ai.cjs server.cjs login.html index.html cloud.js ./
+COPY inventory.js markets.cjs ai.cjs server.cjs login.html index.html cloud.js ./
 EXPOSE 8080
 CMD ["node","server.cjs"]

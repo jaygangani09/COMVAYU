@@ -1,7 +1,7 @@
 name: Dashboard CI
 on:
   push:
-    branches: [main, phase-2, phase-3, photo-assistant, phase-4]
+    branches: [main, phase-2, phase-3, photo-assistant, phase-4, phase-5]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -47,6 +47,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: COMVAYU-dashboard
-          path: index.html
+          path: |
+            index.html
+            inventory.js
           if-no-files-found: error
           retention-days: 7

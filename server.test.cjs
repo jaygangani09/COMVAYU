@@ -41,6 +41,11 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await call('/api/ai',409,a,'POST',{})
  await call('/api/ai',400,a,'POST',{task:'invalid',input:'x'},{'If-Match':state.revision})
  const data={1:[{id:'p1',Product:'Cotton',SKU:'1'}],2:[],3:[],4:[],6:[],7:[],history:[]}
+ const opening={id:'m1',product:'p1',type:'Count',units:4,note:'',at:new Date().toISOString()}
+ data.stock=[opening]
+ for(const bad of [{type:'Reserve',units:5},{type:'Release',units:1},{units:-1},{units:1.5},{product:'missing'},{type:'Unknown'},{id:'m1'}]){
+   await call('/api/workspace',400,a,'PUT',{...state,data:{...data,stock:[opening,{...opening,id:'m2',...bad}]}})
+ }
  data.orders=[{'Order ID':'ORD-1',SKU:'1',Date:'2026-01-01',Marketplace:'Meesho',Quantity:'2','Unit price':'24',Status:'Pending'}]
  await call('/api/workspace',400,a,'PUT',{...state,data:{...data,orders:[...data.orders,...data.orders]}})
  await call('/api/workspace',400,a,'PUT',{...state,data:{}})

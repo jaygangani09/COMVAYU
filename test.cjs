@@ -1,3 +1,4 @@
+const stockBalances=require('./inventory.js')
 const assert=require('node:assert/strict')
 const script=require('node:fs').readFileSync('index.html','utf8').split('<script>')[1].split('</script>')[0]
 const side={classList:{remove(){}}},topbar={},view={},modal={close(){},showModal(){}},editor={},promptBox={},warn={}

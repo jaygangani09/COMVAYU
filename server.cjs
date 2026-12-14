@@ -1,4 +1,5 @@
 const http = require('node:http')
+const stockBalances=require('./inventory.js')
 const ai=require('./ai.cjs')
 
 const { randomBytes, scrypt, timingSafeEqual, createHash } = require('node:crypto')
@@ -16,6 +17,7 @@ function valid(data) {
   const groups=[1,2,3,4,6,7]
   if(!data || !Array.isArray(data.history) || !groups.every(n=>Array.isArray(data[n]) &&
     data[n].every(r=>r && typeof r==='object' && !Array.isArray(r))))return false
+  try{stockBalances(data[1],data.stock)}catch{return false}
   if(data.orders!==undefined){
     if(!Array.isArray(data.orders))return false
     const seen=new Set()
@@ -157,6 +159,7 @@ async function createApp(folder,invite,secure=true){
   const session=digest=>'cv:session:'+digest.toString('hex')
 
   const read=f=>fs.readFileSync(path.join(__dirname,f),'utf8')
+  const inventory=read('inventory.js')
   const dashboard=read('index.html').replace('<script>','<script>window.requireCloud=true</script><script src="/cloud.js"></script><script>')
   const login=read('login.html'), client=read('cloud.js')
   let busy=0
@@ -236,6 +239,7 @@ async function createApp(folder,invite,secure=true){
         check(req.headers['if-match']===user.revision,409,'Reload the current account before generating.')
         return send(await ai.assist(redis,user,await body(req,1600000),check))
       }
+      if(route==='GET /inventory.js')return send(inventory,'text/javascript; charset=utf-8')
       if(route==='GET /cloud.js')return send(client,'text/javascript; charset=utf-8')
       if(route==='GET /api/workspace')return send(await workspace(user))
       if(route==='PUT /api/workspace'){
