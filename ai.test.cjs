@@ -17,12 +17,19 @@ test('all text tasks use only private Ollama and return selected fields',async()
 })
 test('invalid output is rejected and image generation requires confirmation',async()=>{
  await assert.rejects(generate('listing','mug',async()=>({ok:true,json:async()=>({message:{content:'{}'}})})))
- process.env.OPENAI_API_KEY='mock'
+ delete process.env.CLOUDFLARE_API_TOKEN
+ await assert.rejects(generate('image','mug'),/credentials missing/)
+ process.env.CLOUDFLARE_ACCOUNT_ID='a'.repeat(32)
+ process.env.CLOUDFLARE_API_TOKEN='mock'
  await assert.rejects(assist(null,{}, {task:'image',input:'mug'},(ok,status)=>assert.ok(ok,String(status))),/503/)
+ const image=Buffer.from([255,216,255,224,0,255,217]).toString('base64')
  const result=await generate('image','blue mug',async(url,opts)=>{
-   assert.equal(url,'https://api.openai.com/v1/images/generations')
-   assert.equal(JSON.parse(opts.body).prompt,'blue mug')
-   return {ok:true,json:async()=>({data:[{b64_json:'AA=='}]})}
+   assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/'+'a'.repeat(32)+'/ai/run/@cf/black-forest-labs/flux-1-schnell')
+   assert.deepEqual(JSON.parse(opts.body),{prompt:'blue mug',steps:4})
+   assert.equal(opts.headers.Authorization,'Bearer mock')
+   return {ok:true,json:async()=>({success:true,result:{image}})}
  })
- assert.equal(result.image,'AA==')
+ assert.equal(result.image,image)
+ await assert.rejects(generate('image','mug',async()=>({ok:false,status:403})),/rejected/)
+ await assert.rejects(generate('image','mug',async()=>({ok:true,json:async()=>({success:true,result:{image:'AAAAAA=='}})})),/Invalid JPEG/)
 })

@@ -8,19 +8,24 @@ const tasks={
 }
 const model=process.env.OLLAMA_MODEL||'qwen2.5:1.5b'
 function capabilities(){
-  return {text:!!process.env.OLLAMA_URL,model,image:!!process.env.OPENAI_API_KEY}
+  return {text:!!process.env.OLLAMA_URL,model,image:/^[a-f0-9]{32}$/i.test(process.env.CLOUDFLARE_ACCOUNT_ID?.trim()||'') && !!process.env.CLOUDFLARE_API_TOKEN?.trim()}
 }
 async function generate(task,input,request=fetch){
   if(task==='image'){
-    const res=await request('https://api.openai.com/v1/images/generations',{
-      method:'POST',headers:{Authorization:'Bearer '+process.env.OPENAI_API_KEY,'Content-Type':'application/json'},
-      body:JSON.stringify({model:process.env.OPENAI_IMAGE_MODEL||'gpt-image-1.5',prompt:input,n:1,size:'1024x1024',quality:'low',output_format:'webp'}),
-      signal:AbortSignal.timeout(150000)
+    if(!capabilities().image)throw Error('Cloudflare credentials missing')
+    const account=process.env.CLOUDFLARE_ACCOUNT_ID.trim()
+    const endpoint='https://api.cloudflare.com/client/v4/accounts/'+account+'/ai/run/@cf/black-forest-labs/flux-1-schnell'
+    const res=await request(endpoint,{
+      method:'POST',redirect:'error',headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN.trim(),'Content-Type':'application/json'},
+      body:JSON.stringify({prompt:input,steps:4}),signal:AbortSignal.timeout(150000)
     })
-    if(!res.ok)throw Error('Image provider unavailable')
-    const encoded=(await res.json()).data?.[0]?.b64_json
-    if(!encoded||encoded.length>7000000)throw Error('Invalid image')
-    return {image:encoded}
+    if(!res.ok)throw Object.assign(Error('Cloudflare request rejected'),{providerStatus:res.status})
+    const data=await res.json()
+    const encoded=data.result?.image
+    if(data.success===false||typeof encoded!=='string'||!encoded.length||encoded.length>6990508)throw Error('Invalid image')
+    const bytes=Buffer.from(encoded,'base64')
+    if(bytes.length>5242880||bytes.length<5||bytes.readUIntBE(0,3)!==0xffd8ff||bytes.readUInt16BE(bytes.length-2)!==0xffd9)throw Error('Invalid JPEG')
+    return {image:bytes.toString('base64')}
   }
   const [instruction,keys]=tasks[task]
   const format={type:'object',properties:Object.fromEntries(keys.map(k=>[k,{type:'string'}])),required:keys,additionalProperties:false}
@@ -48,7 +53,10 @@ async function assist(redis,user,payload,check){
   const lock=key+':busy'
   check(await redis.set(lock,'1',{NX:true,EX:180}),429,'A draft is already processing. Please wait.')
   try{return await generate(task,input)}
-  catch{check(false,502,'Generation failed. Shorten the details or try again later. Your original fields are unchanged.')}
+  catch(error){
+    if(image&&[401,403].includes(error.providerStatus))check(false,502,'Check the Cloudflare account ID and Workers AI token permissions.')
+    if(image&&error.providerStatus===429)check(false,429,'Cloudflare usage limit reached. Try again later.')
+    check(false,502,'Generation failed. Shorten the details or try again later. Your original fields are unchanged.')}
   finally{await redis.del(lock)}
 }
 module.exports={assist,capabilities,generate}

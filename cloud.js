@@ -118,10 +118,10 @@ cloud.assistant=async function(n,id){
       info+='\n'+fields(p,['Price'])+'\n'+peers.map(x=>'Competitor · '+fields(x,['Listing title','Price','Attributes','Keywords'])).join('\n')
     }
     input.value=(image&&r.Prompt?r.Prompt:info).trim().slice(0,2600)
-    note.textContent=image?(settings.image?'Paid OpenAI image request. Only the text below is sent. Review the concept for accuracy before use.':'Cloud images are off. Configure OPENAI_API_KEY in Railway to enable them.'):('Private Ollama · '+settings.model+' · Verify facts and marketplace requirements before saving.')
+    note.textContent=image?(settings.image?'Cloudflare Workers AI · FLUX.1 Schnell · Usage charges may apply. Only the text below is sent. Review the concept for accuracy before use.':'Cloudflare images are off. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Railway.'):('Private Ollama · '+settings.model+' · Verify facts and marketplace requirements before saving.')
     run.disabled=image?!settings.image:!settings.text
     if(task==='competitor'&&!peers.length){note.textContent='Save this product and add a linked competitor first.';run.disabled=true}
-    run.textContent=image?'Generate with OpenAI':'Generate draft'
+    run.textContent=image?'Generate with Cloudflare':'Generate draft'
     output.replaceChildren()
   }
   select.onchange=configure
@@ -129,7 +129,7 @@ cloud.assistant=async function(n,id){
   run.onclick=async()=>{
     const task=select.value, image=task==='image'
     if(!input.value.trim()){output.textContent='Add product details first.';return}
-    if(image&&!confirm('Send the reviewed text to OpenAI and generate one billable image?'))return
+    if(image&&!confirm('Send the reviewed text to Cloudflare Workers AI for one concept image? Usage charges may apply.'))return
     run.disabled=select.disabled=input.disabled=true
     output.textContent='Generating… You can close the editor to discard the result.'
     try{
@@ -142,7 +142,7 @@ cloud.assistant=async function(n,id){
       output.textContent='Review the draft before using it.'
       if(image){
         const preview=document.createElement('img')
-        preview.src='data:image/webp;base64,'+result.image
+        preview.src='data:image/jpeg;base64,'+result.image
         preview.style='display:block;width:100%;margin:12px 0'
         preview.alt='Generated concept'
         output.append(preview)
@@ -152,7 +152,7 @@ cloud.assistant=async function(n,id){
           const bytes=Uint8Array.from(atob(result.image),c=>c.charCodeAt(0))
           const file=form.querySelector('input[type=file]')
           const dt=new DataTransfer()
-          dt.items.add(new File([bytes],'concept.webp',{type:'image/webp'}))
+          dt.items.add(new File([bytes],'concept.jpg',{type:'image/jpeg'}))
           file.files=dt.files
           await this.upload(file)
           apply.disabled=false
