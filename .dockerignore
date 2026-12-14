@@ -5,3 +5,4 @@
 !server.cjs
 !Dockerfile
 !package*.json
+!ai.cjs

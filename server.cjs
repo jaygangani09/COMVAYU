@@ -1,4 +1,5 @@
 const http = require('node:http')
+const ai=require('./ai.cjs')
 
 const { randomBytes, scrypt, timingSafeEqual, createHash } = require('node:crypto')
 const derive = require('node:util').promisify(scrypt)
@@ -131,6 +132,11 @@ async function createApp(folder,invite,secure=true){
       const user=owner && await one('SELECT id,name,revision FROM cv_users WHERE id=$1',owner)
       if(route==='GET /'||route==='GET /index.html')return send(user?dashboard:login,'text/html; charset=utf-8')
       check(user,401,'Session expired. Sign in again.')
+      if(route==='GET /api/ai')return send(ai.capabilities())
+      if(route==='POST /api/ai'){
+        check(req.headers['if-match']===user.revision,409,'Reload the current account before generating.')
+        return send(await ai.assist(redis,user,await body(req,16384),check))
+      }
       if(route==='GET /cloud.js')return send(client,'text/javascript; charset=utf-8')
       if(route==='GET /api/workspace')return send(await one('SELECT name,revision,workspace AS data FROM cv_users WHERE id=$1',user.id))
       if(route==='PUT /api/workspace'){
@@ -187,6 +193,11 @@ async function createApp(folder,invite,secure=true){
     }
   })
   server.on('close',()=>{redis.destroy();pool.end()})
+  if(process.env.OLLAMA_URL){
+    ai.generate('listing','Product: blue cotton shirt, Marketplace: Shopify').then(result=>{
+      console.log('Ollama sample draft verified:',result.draft.Title.slice(0,80))
+    }).catch(()=>console.warn('Ollama sample draft unavailable'))
+  }
   return server
 }
 module.exports={createApp}

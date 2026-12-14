@@ -109,6 +109,14 @@ let el=k==='Product reference'?'<select'+attrs+'>'+d[1].map(x=>'<option value="'
 return '<label>'+k+el+'</label>'+(hosted&&k==='Image link'?'<label>Upload private image · 5 MB maximum<input type="file" accept="image/png,image/jpeg,image/webp" onchange="cloud.upload(this)"></label><small role="status"></small><img style="max-width:100%;max-height:160px" alt="" '+(privateImage(v)?'src="'+E(v)+'"':'')+'>':'')
 }).join('')
 show((old?'Edit ':'New ')+types[n],(old&&n===1?'<div class="note">Quality '+score(r)+'% · '+E(gaps(r).join(', ')||'All checks complete')+'</div>':'')+'<form id="editor">'+html+'<div id="warn" class="muted"></div></form><div class="flex wrap">'+button('Save '+types[n],"editor.requestSubmit()","primary")+(n===1?button('Build draft','draft()'):'')+([1,4].includes(n)?button(ic(14)+' AI prompt','promptFor('+n+')'):'')+(old?button('Delete','removeRow('+n+','+i+')','link'):'')+'</div><div id="promptBox"></div>'+(old&&n===1?'<p>Save edits before starting a linked record.</p><div class="flex wrap">'+[2,3,4,6].map(m=>button('+ '+types[m],'edit('+m+',-1,d[1]['+i+'].id)')).join('')+'</div>':''))
+if(hosted&&[1,4].includes(n)){
+ const ai=document.createElement('button')
+ ai.textContent='AI assistant'
+ ai.type='button'
+ ai.className='primary'
+ ai.onclick=()=>cloud.assistant(n,old?.id)
+ promptBox.before(ai)
+}
 editor.onsubmit=e=>{e.preventDefault();if(hosted&&editor.querySelector("input[type=file]:disabled"))return;let x={...r,...Object.fromEntries(new FormData(editor))};if(n===7)delete x['Product reference'];if(n===1){if(d[1].some(y=>y!==old&&y.SKU.toLowerCase()===x.SKU.toLowerCase()&&y.Marketplace===x.Marketplace)){warn.textContent='SKU already exists on this marketplace.';return}x.id=x.id||crypto.randomUUID();delete x['Product reference'];if(old&&fields[1].some(k=>k!=='Policy review'&&x[k]!=old[k]))x['Policy review']='Pending'}
 if(old)d[n][i]=x;else d[n].unshift(x)
 if(n===4&&x.Status==='Done'&&x['Image link']&&confirm('Use this image link in the product draft?'))Object.assign(ref(x),{'Image link':x['Image link'],'Policy review':'Pending'})

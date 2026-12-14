@@ -38,3 +38,11 @@ Next add audit history and tested backup restoration. Then add approved report i
 - [Dashboard CI](../../actions/workflows/ci.yml) runs the Node 24 smoke tests on pull requests, pushes to main and manual runs. Successful main pushes and manual runs retain a downloadable dashboard for seven days.
 - Dependabot checks the workflow actions every Monday and groups version updates for review. It does not merge changes.
 - [Deploy dashboard to GitHub Pages](../../actions/workflows/pages.yml) is manual. Before publishing, confirm site visibility and Pages availability in Settings → Pages and choose GitHub Actions as the source. Select main, check the publish box and run the workflow. It retests and deploys only the packaged index.html. Browser records stay on their original device and origin.
+
+## Phase 3 drafting
+
+In a signed-in workspace, open a product and select AI assistant. Review the input, generate, edit, then apply the fields and save. Competitor comparison requires a linked competitor. Growth experiments are suggestions based on the selected product and manually recorded observations. Verify claims manually. No output publishes to a store.
+
+The server uses OLLAMA_URL on Railway private networking and OLLAMA_MODEL (default qwen2.5:1.5b). Text has a per-account limit of 30 attempts per hour. The startup probe uses synthetic product facts. No automated cloud fallback occurs.
+
+Image studio offers private prompt writing. Optional paid text-to-image generation requires OPENAI_API_KEY on the server. OPENAI_IMAGE_MODEL defaults to gpt-image-1.5. Each request requires confirmation and sends only reviewed prompt text. The limit is five attempts per account per 24-hour window. Upload the selected preview to private storage and save the request to retain it. It has no reference photo input, so treat it as a concept only.

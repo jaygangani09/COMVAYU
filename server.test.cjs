@@ -26,6 +26,8 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const login={name:'a'+Date.now(),password:'test-password-long',invite:'invite'}
  assert.match(await (await call('/',200)).text(),/Welcome back/)
  await call('/api/workspace',401)
+ await call('/api/ai',401)
+ await call('/api/ai',401,'','POST',{})
  await call('/server.cjs',401)
  await call('/api/signup',403,'','POST',{...login,invite:'wrong'})
  await call('/api/signup',403,'','POST',login,{origin:'https://example.invalid'})
@@ -35,6 +37,9 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const a=header.split(';')[0]
  assert.match(await (await call('/',200,a)).text(),/cloud.js/)
  const state=await (await call('/api/workspace',200,a)).json()
+ await call('/api/ai',200,a)
+ await call('/api/ai',409,a,'POST',{})
+ await call('/api/ai',400,a,'POST',{task:'invalid',input:'x'},{'If-Match':state.revision})
  const data={1:[{id:'p1',Product:'Cotton',SKU:'1'}],2:[],3:[],4:[],6:[],7:[],history:[]}
  await call('/api/workspace',400,a,'PUT',{...state,data:{}})
  await call('/api/images',415,a,'POST',Buffer.from('<svg/>'))

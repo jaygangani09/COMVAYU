@@ -94,3 +94,102 @@ const cloud={
 }
 window.addEventListener('beforeunload',e=>{if(cloud.pending||cloud.failed){e.preventDefault();e.returnValue=''}})
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+
+cloud.assistant=async function(n,id){
+  const form=editor, box=promptBox
+  box.innerHTML='<div class="note">Checking AI services…</div>'
+  box.scrollIntoView({block:'nearest'})
+  let settings
+  try{settings=await this.request('/api/ai')}catch(e){box.textContent=e.message;return}
+  if(!box.isConnected)return
+  const tasks=n===4?{photo:'Improve photo prompt',image:'Generate concept image'}:
+    {listing:'Write title and description',keywords:'Suggest keywords',quality:'Review listing quality',competitor:'Compare competitors',growth:'Plan a sales experiment'}
+  box.innerHTML='<div class="note"><h2>AI assistant</h2><label>Task<select>'+Object.entries(tasks).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')+'</select></label><p></p><label>Review details to send<textarea rows="6" maxlength="2600"></textarea></label><button type="button" class="primary">Generate draft</button><div role="status" aria-live="polite"></div></div>'
+  const select=box.querySelector('select'), note=box.querySelector('p'), input=box.querySelector('textarea'), run=box.querySelector('button'), output=box.querySelector('[role=status]')
+  const fields=(obj,keys)=>keys.filter(k=>obj[k]).map(k=>k+': '+String(obj[k]).slice(0,330)).join('\n')
+  function configure(){
+    const r=Object.fromEntries(new FormData(form)),p=n===4?ref(r):r
+    const task=select.value, image=task==='image'
+    const peers=d[2].filter(x=>id&&x['Product reference']===id).slice(0,3)
+    let info=fields(p,['Product','Marketplace','Category','Material','Color','Size','Attributes','Keyword'])
+    if(n===4)info+='\n'+fields(r,['Shot','Brief','Guidelines','Prompt'])
+    else if(task!=='listing')info+='\n'+fields(p,['Title','Description'])
+    if(['competitor','growth'].includes(task)){
+      info+='\n'+fields(p,['Price'])+'\n'+peers.map(x=>'Competitor · '+fields(x,['Listing title','Price','Attributes','Keywords'])).join('\n')
+    }
+    input.value=(image&&r.Prompt?r.Prompt:info).trim().slice(0,2600)
+    note.textContent=image?(settings.image?'Paid OpenAI image request. Only the text below is sent. Review the concept for accuracy before use.':'Cloud images are off. Configure OPENAI_API_KEY in Railway to enable them.'):('Private Ollama · '+settings.model+' · Verify facts and marketplace requirements before saving.')
+    run.disabled=image?!settings.image:!settings.text
+    if(task==='competitor'&&!peers.length){note.textContent='Save this product and add a linked competitor first.';run.disabled=true}
+    run.textContent=image?'Generate with OpenAI':'Generate draft'
+    output.replaceChildren()
+  }
+  select.onchange=configure
+  configure()
+  run.onclick=async()=>{
+    const task=select.value, image=task==='image'
+    if(!input.value.trim()){output.textContent='Add product details first.';return}
+    if(image&&!confirm('Send the reviewed text to OpenAI and generate one billable image?'))return
+    run.disabled=select.disabled=input.disabled=true
+    output.textContent='Generating… You can close the editor to discard the result.'
+    try{
+      await this.queue
+      if(this.failed)throw Error('Resolve unsaved changes first.')
+      const result=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({task,input:input.value,confirmed:image})})
+      if(!box.isConnected||!modal.open)return
+      const apply=document.createElement('button')
+      apply.type='button'
+      output.textContent='Review the draft before using it.'
+      if(image){
+        const preview=document.createElement('img')
+        preview.src='data:image/webp;base64,'+result.image
+        preview.style='display:block;width:100%;margin:12px 0'
+        preview.alt='Generated concept'
+        output.append(preview)
+        apply.textContent='Upload to private storage'
+        apply.onclick=async()=>{
+          apply.disabled=true
+          const bytes=Uint8Array.from(atob(result.image),c=>c.charCodeAt(0))
+          const file=form.querySelector('input[type=file]')
+          const dt=new DataTransfer()
+          dt.items.add(new File([bytes],'concept.webp',{type:'image/webp'}))
+          file.files=dt.files
+          await this.upload(file)
+          apply.disabled=false
+          form.querySelector('[role=status]').scrollIntoView({block:'nearest'})
+        }
+      }else{
+        const edits={}
+        for(const [key,value] of Object.entries(result.draft)){
+          const label=document.createElement('label'), field=document.createElement('textarea')
+          label.textContent=key
+          field.value=value
+          edits[key]=field
+          label.append(field)
+          output.append(label)
+        }
+        const use={listing:['Title','Description'],keywords:['Primary keyword'],photo:['Prompt']}[task]
+        if(use){
+          apply.textContent=task==='keywords'?'Use primary keyword':'Use in editor'
+          apply.onclick=()=>{
+            const targets=use.map(key=>form.elements[key==='Primary keyword'?'Keyword':key])
+            if(targets.some(f=>f.value)&&!confirm('Replace the corresponding fields in this editor?'))return
+            targets.forEach((f,i)=>f.value=edits[use[i]].value)
+            if(n===1)form.elements['Policy review'].value='Pending'
+            targets[0].focus()
+          }
+        }else{
+          apply.textContent='Copy recommendations'
+          apply.onclick=async()=>{
+            try{await navigator.clipboard.writeText(Object.entries(edits).map(([k,v])=>k+': '+v.value).join('\n'));apply.textContent='Copied'}
+            catch{apply.textContent='Select and copy the text above'}
+          }
+        }
+      }
+      output.append(apply)
+      output.scrollIntoView({block:'nearest'})
+    }catch(e){output.textContent=e.message}
+    finally{run.disabled=select.disabled=input.disabled=false}
+  }
+  box.scrollIntoView({block:'nearest'})
+}
