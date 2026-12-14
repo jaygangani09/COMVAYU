@@ -1,22 +1,32 @@
 const assert=require('node:assert/strict')
 const script=require('node:fs').readFileSync('index.html','utf8').split('<script>')[1].split('</script>')[0]
-const elements={}
-const document={querySelector:k=>elements[k]??={value:'',querySelectorAll:()=>[],append(){},showModal(){},close(){}},createElement:()=>({})}
-let saved,input
-const localStorage={getItem:()=>saved,setItem:(k,v)=>saved=v}
+const side={classList:{remove(){}}},topbar={},view={},modal={close(){},showModal(){}},editor={},promptBox={},warn={}
+const document={querySelector:()=>({addEventListener(){}}),getElementById:()=>({scrollIntoView(){}})}
+const scrollTo=()=>{}
+let input
 class FormData extends Array{constructor(){super(...Object.entries(input))}}
-eval(script+`
-input={Product:'Cup <test>',SKU:'C',Marketplace:'Meesho',Price:'250',Cost:'100',Fees:'40',Category:'',Attributes:'',Title:'',Description:''}
-const submit=()=>$('form').onsubmit({preventDefault(){}})
-edit('Catalog');submit()
-const p=JSON.parse(saved).Catalog[0]
-assert.equal(score(p),20)
-assert.equal(margin(p),'₹110.00')
-assert.ok($('#results').innerHTML.includes('&lt;test&gt;'))
-input={parent:p.id,Listing:'Peer',Price:'225'}
-edit('Competitors');submit()
-page='Competitors';render();assert.ok(rows[0].includes('₹-25.00'))
-for(page of tabs)render()
-$('#query').value='zz';render();assert.equal(rows.length,0)
+function check(localStorage,test){eval(script+'\n'+test)}
+check({},`
+assert.ok(d.demo && d[1].length)
+for(let i=0;i<8;i++){go(i);assert.ok(view.innerHTML.includes(names[i]));if(i!==5&&i)edit(i,0)}
+runReport(0);assert.equal(page,5)
+clearDataForTest()
+function clearDataForTest(){d={1:[],2:[],3:[],4:[],6:[],7:[],history:[]};go(0)}
+edit(1)
+input={Product:'Cup <test>',SKU:'C',Marketplace:'Meesho',Price:'250',Cost:'100',Fees:'40',Category:'Kitchen'}
+editor.onsubmit({preventDefault(){}})
+assert.equal(value(d[1][0],'After costs',1),'₹110.00')
+assert.ok(view.innerHTML.includes('&lt;test&gt;'))
+edit(1);editor.onsubmit({preventDefault(){}});assert.equal(d[1].length,1)
+promptFor(1);assert.ok(!promptBox.innerHTML.includes('Fees'))
+assert.equal(JSON.parse(localStorage['comvayu.v2'])[1][0].SKU,'C')
 `)
-console.log('Dashboard smoke checks passed')
+const old={Catalog:[{id:'1',Product:'Cup',Marketplace:'Amazon',SKU:'C',Price:'250'}],Competitors:[{Listing:'Peer',parent:'1',Price:'225'}],Keywords:[],Tasks:[{Action:'Edit',parent:'1',Status:'Open'}],'Image studio':[]}
+check({'comvayu.v1':JSON.stringify(old)},`
+assert.equal(value(d[2][0],'Gap vs yours',2),-25)
+assert.equal(d[6][0].Task,'Edit')
+assert.equal(ref(d[6][0]).Product,'Cup')
+assert.ok(!d.demo)
+for(let i=0;i<8;i++)go(i)
+`)
+console.log('All views, drafts, pricing, reports, storage and migration passed')

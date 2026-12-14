@@ -8,7 +8,7 @@ Open index.html in a modern browser. Use the same browser profile and file locat
 2. Record comparable offers with dates, sources and attributes. Add new dated keyword observations to retain previous rankings.
 3. Edit the product to prepare a template and copy a prompt for an external AI tool. Review facts before saving. Image studio prepares requests only.
 4. Review category, positive price, attributes, title and description. Completeness is an internal checklist. Check current channel policies separately. Assign follow-up work in Tasks.
-5. Review changes since first save in Overview. Product edits show score history. Reports exports filtered CSV snapshots, not restorable backups.
+5. Use Overview to compare daily quality snapshots. Each missing check deducts ten points. Prior records migrate on the same browser origin. Fresh workspaces include illustrative sample records. Use Backup & settings to export JSON before clearing the workspace. Clearing removes all active records including edits. Reports exports filtered CSV snapshots, not restorable backups.
 
 ## Scope and next milestones
 

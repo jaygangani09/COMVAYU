@@ -1,103 +1,134 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>COMVAYU · Seller workspace</title>
+<!doctype html><html lang="en"><head><meta charset=utf-8><meta name="viewport" content="width=device-width, initial-scale=1"><title>COMVAYU | Listing workspace</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f3f6f7;color:#142d35;font:15px/1.5 system-ui}header{background:#10343b;color:white;padding:22px 5%}strong{letter-spacing:3px}header span{float:right;color:#adead8}main{max-width:1240px;margin:auto;padding:28px 5%}nav,.row,.grid{display:flex;gap:10px;align-items:center;flex-wrap:wrap}nav{border-bottom:1px solid #cadada;padding-bottom:16px}button,input,textarea,select{font:inherit;border:1px solid #cedcdc;background:white;border-radius:8px;padding:9px 13px;color:inherit;max-width:100%}button{cursor:pointer;font-weight:550}nav button{background:none;border:none}button:hover,.active,.primary{background:#076d61;color:white}h1{font-size:32px;letter-spacing:-1px;margin:22px auto 22px 0}article,section,dialog{background:white;border:1px solid #dae4e3;border-radius:15px;padding:20px}article{flex:1;min-width:135px}b{display:block;font-size:28px}section{overflow:auto;margin-top:18px}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:14px 10px;border-bottom:1px solid #edf1f1;min-width:106px;max-width:320px;overflow-wrap:anywhere}th,small,label{color:#506970;font-size:13px}progress{accent-color:#078875;width:80px}dialog{width:540px;color:inherit}dialog::backdrop{background:#102b3899}label{display:block;margin:12px 0}label>*{display:block;width:100%;font-size:16px}textarea{min-height:100px}pre{white-space:pre-wrap;font:inherit}footer{margin:22px 0;color:#52696b}#notice{color:#a32b20}
-</style>
-<header><span>Drafts only · Local</span><strong>◈ COMVAYU</strong></header>
-<main><nav></nav><p id="notice"></p><div class="row"><h1></h1><button id="add" class="primary"></button></div>
-<div class="row"><select aria-label="Marketplace" id="market"></select><input id="query" placeholder="Search SKU, name or category" aria-label="Search products"><button id="csv">Export CSV</button></div>
-<div id="results"></div><footer>Saved in this browser only. Export before clearing browser data. All prices in INR.</footer></main>
-<dialog><form><h2></h2><div id="fields"></div><pre></pre><button class="primary">Save record</button> <button type="button" id="cancel">Cancel</button></form></dialog>
-<script>
-const $=s=>document.querySelector(s), markets=['Meesho','Flipkart','Shopify','Amazon','Other']
-const schema={
-Catalog:{SKU:'required',Product:'required',Marketplace:markets,Category:'',Price:'number',Cost:'number',Fees:'number',Attributes:'text',Title:'',Description:'text'},
-Competitors:{Listing:'required',URL:'url',Price:'number',Attributes:'text',Observed:'date'},
-Keywords:{Keyword:'required',Rank:'rank',Volume:'number',Observed:'date'},
-'Image studio':{Brief:'required',Guidelines:'text',Prompt:'text',Status:['Requested','In review','Approved','Revise']},
-Tasks:{Action:'required',Due:'date',Status:['Open','In progress','Done']}}
-const tabs=['Overview','Catalog','Competitors','Keywords','Image studio','Quality','Tasks','Reports']
-const escapeHTML=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const options=(items,value)=>items.map(i=>'<option '+(value===i?'selected':'')+'>'+escapeHTML(i)+'</option>').join('')
-const missing=p=>['Category','Price','Attributes','Title','Description'].filter(k=>!p[k]||k==='Price'&&+p[k]<=0)
-const score=p=>100-20*missing(p).length
-const money=n=>'₹'+n.toFixed(2)
-const margin=p=>p.Price&&p.Cost&&p.Fees?money(p.Price-p.Cost-p.Fees):'—'
-const key='comvayu.v1'
-let data={Catalog:[],Competitors:[],Keywords:[],'Image studio':[],Tasks:[]},page='Overview',rows,head,records
-try{data=JSON.parse(localStorage.getItem(key))||data}catch{$('#notice').textContent='Storage unavailable. Check browser settings.';$('#add').disabled=true}
-const product=r=>data.Catalog.find(p=>p.id===r.parent)||r
-const identity=p=>[p.SKU,p.Marketplace,p.Product].join(' · ')
-$('#market').innerHTML=options(['All marketplaces',...markets])
-function render(){
-$('nav').innerHTML=tabs.map(t=>'<button class="'+(page===t?'active':'')+'">'+t+'</button>').join('')
-$('h1').textContent=page
-const kind=schema[page]?page:'Catalog'
-$('#add').textContent='+ '+({Catalog:'Add product',Competitors:'Add competitor',Keywords:'Track keyword','Image studio':'Request image',Tasks:'Add task'})[kind]
-const products=data.Catalog.filter(p=>(!$('#market').selectedIndex||p.Marketplace===$('#market').value)&&(identity(p)+' '+p.Category).toLowerCase().includes($('#query').value.toLowerCase()))
-records=data[kind].filter(r=>products.includes(product(r)))
-let content=''
-if(page==='Overview'){
-const stats={'Products':products.length,'Avg. completeness':products.length?Math.round(products.reduce((n,p)=>n+score(p),0)/products.length)+'%':'—','Open tasks':data.Tasks.filter(t=>products.includes(product(t))&&t.Status!=='Done').length,'Missing fields':products.reduce((n,p)=>n+missing(p).length,0)}
-content='<div class="grid">'+Object.entries(stats).map(([k,v])=>'<article>'+k+'<b>'+v+'</b></article>').join('')+'</div>'
-}
-head=['Product',...Object.keys(schema[kind])]
-rows=records.map(r=>[identity(product(r)),...Object.keys(schema[kind]).map(k=>r[k])])
-if(kind==='Catalog'){
-head=['Product','Category','Price','After costs','Complete','Next action','Change since first save']
-rows=records.map(p=>[identity(p),p.Category,p.Price?money(+p.Price):'—',margin(p),score(p)+'%',missing(p).length?'Add '+missing(p).join(', '):'Review marketplace rules',score(p)-p.history[0].score+' pp'])
-}
-if(kind==='Competitors'){head.push('Our price','Their price − ours','Our attributes');rows.forEach((r,i)=>{const p=product(records[i]),v=records[i].Price;r.push(p.Price,v&&p.Price?money(v-p.Price):'—',p.Attributes)})}
-if(page==='Reports')content+='<p>Choose a view to export with the current filters.</p><div class="row">'+Object.keys(schema).map(k=>'<button data-report="'+k+'">'+k+' CSV</button>').join('')+'</div>'
-if(page==='Quality')content+='<p>Each of five completed fields adds 20 points. Review image rights and marketplace rules manually.</p>'
-$('#results').innerHTML=content+'<section>'+(rows.length?'<table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'<th></th></tr></thead><tbody>'+rows.map((r,i)=>'<tr>'+r.map((v,j)=>'<td>'+escapeHTML(v)+(head[j]==='Complete'?'<br><progress max="100" value="'+parseInt(v)+'"></progress>':'')+'</td>').join('')+'<td><button data-edit="'+i+'">Edit</button></td></tr>').join('')+'</tbody></table>':data.Catalog.length?'No matching records. Check filters or add a record.':'Start by adding a product with its SKU and marketplace.')+'</section>'
-$('#results').querySelectorAll('[data-edit]').forEach(btn=>btn.onclick=()=>edit(kind,records[btn.dataset.edit]))
-$('#results').querySelectorAll('[data-report]').forEach(btn=>btn.onclick=()=>{page=btn.dataset.report;render();download();page='Reports';render()})
-$('#add').onclick=()=>edit(data.Catalog.length?kind:'Catalog')
-if(!data.Catalog.length)$('#add').textContent='+ Add product'
-}
-function edit(kind,r={}){
-const d=$('dialog'),f=$('form'),linked=kind!=='Catalog'
-$('h2').textContent=kind
-$('#fields').innerHTML=(linked?'<label>Product<select name="parent">'+data.Catalog.map(p=>'<option value="'+p.id+'" '+(p.id===r.parent?'selected':'')+'>'+escapeHTML(identity(p))+'</option>').join('')+'</select></label>':'')+Object.entries(schema[kind]).map(([k,t])=>{
-const v=escapeHTML(r[k]),name=' name="'+k+'"'
-return '<label>'+k+(Array.isArray(t)?'<select'+name+'>'+options(t,r[k])+'</select>':t==='text'?'<textarea'+name+'>'+v+'</textarea>':'<input'+name+' value="'+v+'" '+(t==='required'?'required pattern=".*\\S.*"':t==='date'?'type=date':t==='rank'?'type="number" min="1"':'type="'+(t||'text')+'" min="0" step="0.01"')+'>')+'</label>'
-}).join('')
-$('pre').textContent=(r.history||[]).map(h=>h.date+' · '+h.score+'% complete').join('\n')
-if(['Catalog','Image studio'].includes(kind)){
-const btn=document.createElement('button');btn.type='button';btn.textContent=linked?'Prepare image prompt':'Prepare listing draft'
-$('#fields').append(btn)
-btn.onclick=()=>{
-const a=Object.fromEntries(new FormData(f)),p=linked?product(a):a
-if(linked)f.elements.Prompt.value='Create a faithful product photo for '+p.Marketplace+' of '+p.Product+'. '+p.Attributes+'. '+a.Brief+'. Follow these supplied guidelines: '+a.Guidelines+'. Avoid invented features, badges or text.'
-else {
-const terms=data.Keywords.filter(k=>k.parent===r.id).map(k=>k.Keyword)
-f.elements.Title.value||=[p.Product,p.Attributes].filter(Boolean).join(' – ')
-f.elements.Description.value||=[p.Product,p.Category,p.Attributes].filter(Boolean).join('. ')
-$('pre').textContent='AI prompt to copy and review\nDraft a '+p.Marketplace+' listing for '+p.Product+' using only these facts: '+p.Attributes+'. Consider relevant keywords: '+terms.join(', ')+'. Flag missing details and omit unsupported claims.'
-}}
-}
-f.onsubmit=e=>{
-e.preventDefault()
-const item={id:r.id||crypto.randomUUID(),...Object.fromEntries([...new FormData(f)].map(([k,v])=>[k,v.trim()]))}
-if(!linked){
-if(data.Catalog.some(p=>p.id!==item.id&&p.Marketplace===item.Marketplace&&p.SKU.toLowerCase()===item.SKU.toLowerCase()))return alert('SKU already exists on this marketplace.')
-item.history=[...r.history||[],{date:new Date().toLocaleString(),score:score(item)}]
-}
-const next={...data,[kind]:r.id?data[kind].map(v=>v===r?item:v):[...data[kind],item]}
-try{localStorage.setItem(key,JSON.stringify(next))}catch{return alert('Save failed. Check available browser storage.')}
-data=next;d.close();$('#query').value='';$('#market').selectedIndex=0;render()
-}
-d.showModal()
-}
-function download(){
-const cell=v=>'"'+String(v??'').replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"'
-const source=page==='Catalog'?[[...Object.keys(schema.Catalog)],...records.map(r=>Object.keys(schema.Catalog).map(k=>r[k]))]:[head,...rows]
-const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+source.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv'}));a.download='COMVAYU-'+page+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
-}
-$('nav').onclick=e=>{if(e.target.tagName==='BUTTON'){page=e.target.textContent;render()}}
-$('#market').onchange=$('#query').oninput=render
-$('#cancel').onclick=()=>$('dialog').close()
-$('#csv').onclick=download
-render()
-</script></html>
+*{box-sizing:border-box}body{margin:0;background:#f7f8fc;color:#191d31;font:16px Arial,sans-serif;--v:#6544e9;--line:#e6e7ef}aside,header,article,dialog,button,input,select,textarea{background:white;border:1px solid var(--line)}aside{overflow-y:auto;position:fixed;inset:0 auto 0 0;width:224px;padding:0 15px;display:flex;flex-direction:column;z-index:4}main{margin-left:224px}header,.row,button,.brand,.nav,.flex{display:flex;align-items:center;gap:10px}header,.row{justify-content:space-between}header,.brand{height:70px;padding:0 3%;border-width:0 0 1px;font-size:14px}.brand{font-size:24px;font-weight:bold;letter-spacing:-1px;padding-left:10px}svg{vertical-align:middle;flex-shrink:0}button,input,select,textarea{font:14px Arial;color:inherit;padding:10px 13px;border-radius:8px;min-width:0}button,select,tr[data-i]{cursor:pointer}button{justify-content:center;font-weight:500}button:hover,tr[data-i]:hover{background:#f6f4ff}.primary{background:var(--v);color:white;border-color:transparent}.primary:hover{background:#5033ce}small,p,.muted,th{color:#697189;font-size:14px;line-height:1.5}aside small{font-size:12px;letter-spacing:1px;padding:28px 13px 10px;font-weight:bold}aside button{justify-content:start;border:none;width:100%;margin:2px 0;padding:12px;color:#515970;gap:13px}.active{background:#efecff;color:var(--v);font-weight:bold}.bottom{margin-top:auto;border-top:1px solid var(--line);padding:19px 8px;font-size:14px}.avatar,.icon{display:grid;place-items:center;width:36px;height:36px;background:#eeeaff;color:var(--v);border-radius:10px;flex-shrink:0}.avatar{border-radius:50%;font-weight:bold}.search{color:#747b90;width:235px;justify-content:start;background:#fafbfc;margin-right:10px}.search span{margin-left:auto}section{padding:28px 3%;max-width:1600px;margin:auto}h1,h2,p{margin:0}h1{font-size:29px;letter-spacing:-1px}h2{font-size:18px;letter-spacing:-.4px}p{margin-top:6px}.grid,.panels{display:grid;gap:18px;margin:23px 0;grid-template-columns:repeat(4,1fr)}article{border-radius:14px;box-shadow:0 2px 4px #21234804;min-width:0;overflow:hidden}.stat{display:block;text-align:left;padding:18px;width:100%;border:0}.stat .flex{color:#535b73}.stat b{font-size:30px;letter-spacing:-1px}.stat .row{margin-top:13px}.stat small{display:block;margin-top:8px;font-size:13px}.panels{grid-template-columns:1.65fr 1fr}.pad{padding:20px}.link{color:var(--v);border:0;background:transparent;padding:6px}.action{border:0;border-bottom:1px solid var(--line);padding:13px 0;width:100%;text-align:left;border-radius:0;justify-content:start}.action:last-child{border:0;padding-bottom:0}.action span:nth-child(2){flex:1}.action small{display:block;font-size:13px;margin-top:4px}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;text-align:left;font-size:14px;white-space:nowrap}td,th{padding:13px 20px;border-top:1px solid var(--line);max-width:320px;text-overflow:ellipsis;overflow:hidden}th{background:#fafbfe;font-weight:500;font-size:13px}td small{display:block;font-size:12px}.pill{display:inline-block;padding:5px 10px;border-radius:20px;font-size:13px;background:#eef0f6;color:#566077}.bar{display:inline-block;height:6px;border-radius:6px;width:65px;margin-right:9px}.badge{display:inline-grid;place-items:center;width:21px;height:21px;border-radius:5px;color:white;margin-right:7px;font-weight:bold;font-style:italic}select{appearance:none;padding-right:33px;background:white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cpath d='M3 5l4 4 4-4' stroke='%23565b76' fill='none' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 11px center}dialog{border-radius:16px;width:min(550px,95vw);padding:24px;color:inherit}dialog::backdrop{background:#15182e66}label{display:block;font-size:14px;margin:15px 0}label>*{display:block;width:100%;margin-top:6px}textarea{min-height:90px;resize:vertical;line-height:1.5}.wrap{flex-wrap:wrap}.mobile{display:none}.chart{position:relative;margin:24px 8px 0 36px;height:180px}.axis{position:absolute;width:100%;border-top:1px dashed #e6e7ef}.axis span{position:absolute;right:102%;top:-8px;font-size:12px;color:#798099}.dates{margin:11px 0 0 32px;color:#737c92;font-size:12px}.note{background:#f5f4ff;padding:14px;border-radius:10px;margin:15px 0;font-size:14px;line-height:1.55}a{color:var(--v)}@media(max-width:1150px){aside{width:195px}main{margin-left:195px}.grid,.panels{gap:12px}.stat{padding:13px}.stat svg.spark{width:55px}.pad{padding:16px}}@media(max-width:980px){aside{display:none}aside.open{display:flex;box-shadow:0 0 0 100vw #14152d44}main{margin:0}.mobile{display:flex}.crumb{display:none}.panels{grid-template-columns:1fr}.grid{grid-template-columns:1fr 1fr}}@media(max-width:600px){.search{width:auto}.search span,.search em,.spark{display:none}.title{align-items:start;flex-direction:column}.stat .flex{font-size:13px;gap:6px}.stat{padding:11px}.stat .icon{width:29px;height:29px}.stat b{font-size:25px}.dates span:nth-child(even){display:none}section{padding:18px 12px}h2{font-size:16px}.pad{padding:14px}.grid{gap:9px}select{max-width:190px}}
+.brand{font-size:21px} @media(max-width:600px){.title{flex-wrap:wrap}.title .flex{gap:6px}.title select{max-width:100%}.panels{grid-template-columns:minmax(0,1fr)}header{gap:4px}.avatar{display:none}} </style></head><body><aside id="side"></aside><main><header id="topbar"></header><section id="view"></section></main><dialog id="modal"></dialog><script>
+const paths=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7 5l9 5','M4 20V10h4v10z M10 20V4h4v16z M16 20V7h4v13z','M14 14a6 6 0 1 0-4-4l-8 8v4h4v-3h3v-3z M16 8h.1','M3 4h18v16H3z M3 17l6-6 5 5 3-3 4 4 M16 8h.1','M12 2l9 4v6q0 6-9 10-9-4-9-10V6z M8 12l3 3 5-6','M9 4H4v17h16V4h-5 M9 2h6v5H9z M8 13l3 3 5-6','M5 2h10l4 4v16H5z M9 11h6 M9 15h6 M9 7h2','M17 17l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0','M12 5v14 M5 12h14','M9 6l6 6-6 6','M3 6h18 M3 12h18 M3 18h18','M6 6l12 12 M18 6L6 18','M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3','M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z M20 2v5 M17.5 4.5h5','M12 3L2 21h20z M12 10v4 M12 17v.2']
+const ic=(i,w=19)=>`<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8"><path d="${paths[i]}"/></svg>`
+const E=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const names=['Overview','Product catalog','Competitors','Keywords','Image studio','Listing quality','Tasks','Reports'],markets=['Meesho','Flipkart','Shopify','Amazon','Other'],colors=['#6946ed','#2875e9','#099875','#de8216','#e5576a'],today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})
+const fields=[[],['Product','SKU','Marketplace','Category','Price','Material','Color','Size','Keyword','Title','Description','Image link','Policy review','Attributes','Cost','Fees'],['Seller','Product reference','Listing title','Price','Attributes','Keywords','Source URL','Observed'],['Keyword','Product reference','Competitor','Rank','Search volume','Observed'],['Shot','Product reference','Brief','Guidelines','Prompt','Image link','Status'],[],['Task','Product reference','Due','Status'],['Report','View','Marketplace','Category','Notes']]
+const types=['','product','competitor','keyword','request','','task','report']
+let d=JSON.parse(localStorage["comvayu.v2"]||'null'),page=0,market='',cat='',range=30,q='',filter='',report=null
+const products=['Floral Cotton Kurti','Matte Liquid Lipstick','Leather Tote Bag','Stainless Steel Bottle','Banarasi Silk Saree','Cotton Oversized Tee','Vitamin C Serum','Canvas Sneakers','Linen Shirt','Ceramic Coffee Mug','Running Shoes','Printed Dupatta']
 
+function migrate(old){
+ const link=r=>({...r,'Product reference':r.parent})
+ return {
+  1:old.Catalog.map(p=>({...p,'Policy review':'Pending'})),
+  2:old.Competitors.map(r=>({...link(r),Seller:r.Listing,'Listing title':r.Listing,'Source URL':r.URL})),
+  3:old.Keywords.map(r=>({...link(r),'Search volume':r.Volume})),
+  4:old['Image studio'].map(r=>({...link(r),Shot:r.Brief,Status:({Approved:'Done',Revise:'In progress'})[r.Status]||r.Status})),
+  6:old.Tasks.map(r=>({...link(r),Task:r.Action,Status:r.Status==='Open'?'To do':r.Status})),
+  7:[],history:[]
+ }
+}
+if(!d && localStorage['comvayu.v1']){
+ d=migrate(JSON.parse(localStorage['comvayu.v1']))
+ localStorage['comvayu.v2']=JSON.stringify(d)
+}
+if(!d){
+d={1:[],2:[],3:[],4:[],6:[],7:[],history:[],demo:true}
+products.forEach((Product,i)=>{
+let Category=['Apparel','Beauty','Bags','Kitchen','Apparel','Apparel','Beauty','Footwear','Apparel','Kitchen','Footwear','Apparel'][i],Price=[649,349,1299,499,1499,449,599,899,749,279,1199,299][i],Color=['Rose','Berry','Tan','Teal'][i%4],Keyword=Product.toLowerCase(),id='p'+i
+d[1].push({Product,id,SKU:'CV-'+(1001+i),Marketplace:markets[i%3],Category,Price,Material:['Cotton','Liquid','Leather','Steel','Silk','Cotton','Liquid','Canvas','Linen','Ceramic','Mesh','Cotton'][i],Color,Size:i%4===1?'':['M','5 ml','Medium','750 ml','5.5 m','L','30 ml','UK 7','L','320 ml','UK 8','2 m'][i],Keyword,Title:Product+' in '+Color,Description:i%4===2?'':Product+' in a '+Color.toLowerCase()+' finish.', 'Image link':'','Policy review':'Pending',sample:i})
+for(let k=0;k<2;k++)d[2].push({Seller:['Urban Loom','Glow Lab','Carry Co','Pure Home','Trend Lane','Style House'][(i+k*3)%6],'Product reference':id,'Listing title':Color+' '+Product,Price:Price+(k?80:-50),Attributes:Color+', pack of 1',Keywords:Keyword,Observed:today()})
+for(let k=0;k<3;k++)d[3].push({Keyword:['','premium ','buy '][k]+Keyword,'Product reference':id,Competitor:d[2][i*2].Seller,Rank:5+i+k,'Search volume':2300-i*100,Observed:today()})
+if(i%3===0)d[4].push({Shot:'Main image','Product reference':id,Brief:'Isolated product on white','Status':'Requested'})
+if(i<5)d[6].push({Task:['Review product details','Confirm pack size','Draft description','Check photos','Review pricing'][i],'Product reference':id,Due:today(),Status:i?'To do':'In progress'})
+})
+d[7].push({Report:'Weekly listing review',View:names[5],Marketplace:'',Category:'',Notes:'Review missing fields before preparing drafts.'})
+}
+const ref=r=>d[1].find(p=>p.id===r['Product reference']),scope=p=>p&&(!market||market===p.Marketplace)&&(!cat||cat===p.Category),list=n=>d[n===5?1:n].filter(r=>n===7||scope(n===1||n===5?r:ref(r)))
+function gaps(p){let a=['Category','Price','Material','Color','Size','Keyword','Title','Description','Image link'].filter(k=>!p[k]);if(p['Policy review']!=='Reviewed')a.push('Policy review');if(p.Keyword&&p.Title&&!p.Title.toLowerCase().includes(p.Keyword.toLowerCase()))a.push('Keyword in title');return a}
+const score=p=>Math.max(0,100-gaps(p).length*10),avg=a=>a.length?Math.round(a.reduce((v,p)=>v+(p.quality??score(p)),0)/a.length):0
+function snapshot(){let day=today();d.history=d.history.filter(x=>x.day!==day);d.history.push({day,rows:d[1].map(p=>({Marketplace:p.Marketplace,Category:p.Category,quality:score(p)}))})}
+function save(){snapshot();localStorage["comvayu.v2"]=JSON.stringify(d);render()}
+if(!d.history.length&&!d.demo)snapshot()
+if(!d.history.length&&d.demo){for(let i=89;i>0;i--){let date=new Date(today());date.setDate(date.getDate()-i);d.history.push({day:date.toISOString().slice(0,10),rows:d[1].map((p,j)=>{let t={...p};['Color','Title','Material','Keyword','Price'].slice(0,Math.max(0,Math.round(i/17+Math.sin(i*.73)*.55+Math.sin(i*.31)*.45+j/12-.5))).forEach(k=>t[k]='');return {Marketplace:p.Marketplace,Category:p.Category,quality:score(t)}})})}snapshot()}
+const opt=(a,v,all)=> (all?`<option value="">${all}</option>`:'')+a.map(x=>`<option ${v===x?'selected':''} value="${E(x)}">${E(x)}</option>`).join('')
+const icon=(i,c)=>`<span class="icon" style="color:${c};background:${c}14">${ic(i)}</span>`,button=(label,fn,cls='')=>`<button class="${cls}" onclick="${fn}">${label}</button>`
+function go(n,f=''){page=n;q='';filter=f;report=null;modal.close();side.classList.remove('open');render();scrollTo(0,0)}
+const categories=()=>[...new Set(d[1].map(p=>p.Category).filter(Boolean))]
+function render(){if(!page)cat='';
+side.innerHTML=`<div class="brand"><svg width="32" height="34" viewBox="0 0 32 34"><path fill="#6843ed" d="M1 9L16 1l15 8-15 8zM1 17l5-3 10 6 10-6 5 3-15 8zM1 25l5-3 10 6 10-6 5 3-15 8z"/></svg>COMVAYU</div>`+names.map((s,i)=>(i===0?'<small>WORKSPACE</small>':i===4?'<small>OPTIMIZATION</small>':i===6?'<small>MANAGEMENT</small>':'')+button(ic(i)+s,'go('+i+')',page===i?'active':'')).join('')+`<div class="bottom flex">${icon(13,colors[0])}<div>Draft mode<br><small style="padding:0;letter-spacing:0;font-weight:400">No store connected</small></div></div>`
+topbar.innerHTML=`<div class="flex">${button(ic(11),"side.classList.toggle('open')",'mobile')}<span class="crumb muted">Workspace &nbsp; ${ic(10,14)}</span> ${names[page]}</div><div class="flex">${button(ic(8,17)+'<em style="font-style:normal">Search workspace</em><span>⌘ K</span>','searchAll()','search')}${d.demo?'<span class="pill">Sample data</span>':''}<div class="avatar">JG</div></div>`
+let n=page===5||!page?1:page
+view.innerHTML=`<div class="row title"><div><h1>${page?names[page]:'Overview'}</h1><p>${["Track your catalog and listing performance.",'Organize listing drafts by category and marketplace.','Compare observed prices and attributes with your own catalog.','Record keyword rankings and search demand.','Prepare product image prompts and review results.','Check completeness and review marketplace requirements.','Manage follow-ups for your products.','Save filtered views and export fresh data.'][page]}</p></div><div class="flex wrap">${page!==7?`<select aria-label="Marketplace" onchange="market=this.value;render()">${opt(markets,market,'All marketplaces')}</select>`:''}${button(ic(9,17)+(page===4||page===7?'New ':'Add ')+types[n],'edit('+n+')','primary')}</div></div>`+(page?workspace():overview())+`<p style="font-size:13px;margin:20px 0">${d.demo?'Includes sample data · ':''}Saved in this browser · <a href="#" onclick="backup();return false">Backup & settings</a></p>`
+}
+function series(){if(!d.history.length||d.history.at(-1).day!==today())snapshot();return d.history.filter(x=>(Date.parse(today())-Date.parse(x.day))/86400000<range).map(x=>[x.day,avg(x.rows.filter(scope))])}
+function plot(a,c,id,small=false){
+let xy=a.map((v,i)=>[i*300/Math.max(1,a.length-1),100-v]),points=xy.map(p=>p.join(',')).join(' ')
+return `<svg class="${small?'spark':''}" style="position:relative;overflow:visible" width="${small?85:'100%'}" height="${small?35:'100%'}" viewBox="0 0 300 100" preserveAspectRatio="none"><defs><linearGradient id="g${id}" x2="0" y2="1"><stop stop-color="${c}" stop-opacity=".23"/><stop offset="1" stop-color="${c}" stop-opacity=".01"/></linearGradient></defs><polygon points="0,100 ${points} 300,100" fill="url(#g${id})"/><polyline points="${points}" stroke="${c}" vector-effect="non-scaling-stroke" stroke-linejoin="round" fill="none" stroke-width="${small?2:3}"/></svg>`}
+function overview(){
+let a=list(1),s=series(),v=avg(a),delta=v-(s[0]?.[1]||0),tasks=list(6).filter(t=>t.Status!=='Done'),actions=[[15,3,'Complete missing fields',a.filter(p=>gaps(p).some(k=>!['Image link','Policy review'].includes(k))).length,5,'fields'],[4,0,'Prepare product images',a.filter(p=>!p['Image link']).length,4,''],[2,1,'Review pricing gaps',list(2).filter(r=>+r.Price<+ref(r).Price).length,2,'lower'],[6,2,'Finish open tasks',tasks.length,6,'open']]
+return '<div class="grid">'+['Total products','Competitors','Tracked keywords','Listing quality'].map((t,i)=>`<article><button class="stat" onclick="go(${[1,2,3,5][i]})"><div class="flex">${icon([1,2,3,5][i],colors[i])}${t}</div><div class="row"><b>${[a.length,new Set(list(2).map(r=>r.Seller)).size,list(3).length,v+'%'][i]}</b>${d.demo?plot([[22,27,24,48,40,60,49,65,71,66,90],[18,41,35,54,42,38,62,54,76,65,89],[12,32,28,52,39,60,49,76,64,82,92],s.map(x=>x[1])][i],colors[i],i,true):''}</div><small>${[new Set(a.map(p=>p.Marketplace)).size+' marketplaces',list(2).length+' listings tracked',list(3).filter(r=>+r.Rank>0&&r.Rank<=10).length+' in top 10', (delta>0?'+':'')+delta+' pts in '+range+' days'][i]}</small></button></article>`).join('')+`</div><div class="panels"><article class="pad"><div class="row"><h2>Listing quality trend</h2><select onchange="range=+this.value;render()">${[7,30,90].map(x=>'<option value="'+x+'" '+(range===x?'selected':'')+'>Last '+x+' days</option>').join('')}</select></div><p><span style="color:var(--v)">●</span> Average quality score</p><div class="chart">${[100,75,50,25,0].map(x=>'<div class="axis" style="top:'+(100-x)+'%"><span>'+x+'%</span></div>').join('')}${plot(s.map(x=>x[1]),colors[0],5)}${s.map(([day,y],i)=>`<span title="${day} · ${y}%" style="position:absolute;left:${i*100/Math.max(1,s.length-1)}%;top:${100-y}%;transform:translate(-50%,-50%);width:10px;height:10px;border-radius:50%;background:${i===s.length-1?'var(--v)':'transparent'}"></span>`).join('')}</div><div class="row dates">${s.filter((x,i)=>[0,1,2,3,4,5].map(k=>Math.round(k*(s.length-1)/5)).includes(i)).map(x=>'<span>'+new Date(x[0]).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'})+'</span>').join('')}</div></article><article class="pad"><div class="row"><h2>Next actions</h2>${button('View tasks','go(6)','link')}</div>${actions.map(([i,c,t,count,n,f])=>button(icon(i,colors[c])+'<span>'+t+'<small>'+count+' '+(n===6?'tasks':n===2?'listings':'products')+'</small></span>'+ic(10,16),`go(${n},'${f}')`,'action')).join('')}</article></div><article><div class="row pad"><h2>Product overview</h2>${button('View catalog','go(1)','link')}</div>${table(1,true)}</article>`
+}
+const money=x=>x?'₹'+Number(x).toLocaleString('en-IN'):'Missing'
+function thumb(p){
+let i=p.sample%4,c=['#c95e71','#912845','#9a5932','#197e89'][i]
+return c?`<svg width="42" height="44" viewBox="0 0 42 44" style="background:${c}18;border-radius:7px"><defs><linearGradient id="p${i}"><stop stop-color="${c}"/><stop offset=".38" stop-color="${c}" stop-opacity=".62"/><stop offset="1" stop-color="${c}"/></linearGradient></defs><g fill="url(#p${i})">${['<path d="M15 4L9 8 5 22l6 2 3-12-4 28h22l-4-28 3 12 6-2-4-14-6-6q-6 9-12 0"/>'+Array.from({length:15},(_,j)=>'<circle cx="'+(16+j%3*5)+'" cy="'+(13+Math.floor(j/3)*5)+'" r="1" fill="#ffe7c4"/>').join(''),'<rect x="15" y="4" width="12" height="36" rx="2"/><rect x="15" y="4" width="12" height="15" fill="#292231"/><path stroke="gold" d="M15 19h12"/>','<path d="M7 15h28l3 22H4z"/><path d="M14 20Q12 -8 26 10L28 20" fill="none" stroke="#7a4529" stroke-width="2"/><path stroke="gold" d="M18 23h6"/>','<rect x="14" y="9" width="14" height="32" rx="5"/><rect x="16" y="3" width="10" height="8" rx="2" fill="#373842"/>'][i]}</g></svg>`:icon(1,colors[0])
+}
+function rows(n){return list(n).filter(r=>(!q||JSON.stringify([r,ref(r)?.Product]).toLowerCase().includes(q.toLowerCase()))&&(!filter||(filter==='open'?r.Status!=='Done':filter==='lower'?+r.Price<+ref(r).Price:filter==='fields'?gaps(r).some(k=>!['Image link','Policy review'].includes(k)):r.Status===filter)))}
+const heads=[[],['Product','Marketplace','Category','Price','Quality score','Status','After costs'],['Seller','Listing title','Product','Price','Your price','Gap vs yours','Your title','Your details','Attributes','Keywords','Observed','Source URL'],['Keyword','Product','Competitor','Rank','Search volume','Observed'],['Shot','Product','Marketplace','Status','Brief','Image link'],['Product','Quality score','Next action','Missing or pending','Marketplace'],['Task','Product','Due','Status'],['Report','View','Marketplace','Category','Notes']]
+function value(r,k,n){
+let p=ref(r)||r
+return ({'After costs':p.Price && String(p.Cost??'') && String(p.Fees??'') ? '₹'+(p.Price-p.Cost-p.Fees).toFixed(2):'',Product:p.Product,Marketplace:p.Marketplace||'All',Category:p.Category||'All','Quality score':score(p)+'%','Next action':gaps(p)[0]?'Review '+gaps(p)[0]:'Complete','Missing or pending':gaps(p).join(', '),'Your title':p.Title,'Your details':[p.Material,p.Color,p.Size,p.Attributes].filter(Boolean).join(', '),'Your price':p.Price,'Gap vs yours':p.Price&&r.Price?r.Price-p.Price:'',Status:r.Status||(score(p)===100?'Reviewed':score(p)>=80?'In review':'Draft')})[k]??r[k]??''
+}
+function table(n,short=false){
+let a=rows(n),m=n===5?1:n
+if(short)a=a.slice(0,5)
+return '<div class="scroll"><table><thead><tr>'+heads[n].map(k=>'<th>'+k+'</th>').join('')+'<th></th></tr></thead><tbody>'+a.map(r=>{
+let idx=d[m].indexOf(r),fn='edit('+m+','+idx+')'
+return `<tr data-i="${idx}" onclick="${fn}">`+heads[n].map(k=>{
+let raw=value(r,k,n),s=E(raw),v=s||'·'
+if(k==='Product'&&m===1)v='<div class="flex">'+thumb(r)+'<div>'+s+'<small>'+E(r.SKU)+'</small></div></div>'
+if(k==='Marketplace'&&markets.includes(s))v='<span class="badge" style="background:'+(['#a11983','#2671ed','#80ac40','#222','#777'][markets.indexOf(s)])+'">'+(s==='Meesho'?'m':s[0])+'</span>'+s
+if(k==='Quality score')v=`<span class="bar" style="background:linear-gradient(to right,${score(r)>=80?colors[2]:colors[3]} ${s},#eceef5 ${s})"></span>`+s
+if(k==='Status'){let c=['Done','Reviewed'].includes(s)?colors[2]:s==='Draft'?'#707991':colors[0];v='<span class="pill" style="background:'+c+'14;color:'+c+'">'+s+'</span>'}
+if(['Price','Your price'].includes(k))v=money(raw)
+if(k==='Gap vs yours'&&s)v=(raw>0?'+':'')+'₹'+s
+return '<td title="'+s+'">'+v+'</td>'
+}).join('')+'<td>'+(n===7?button('Run','event.stopPropagation();runReport('+idx+')','link'):'')+button('Edit','event.stopPropagation();'+fn,'link')+'</td></tr>'}).join('')+'</tbody></table></div>'+(!a.length?'<div class="pad muted">No matching records. Add a record or clear filters.</div>':'')
+}
+function workspace(){return `<article style="margin-top:22px"><div class="row wrap pad"><div class="flex wrap"><input placeholder="Search records" value="${E(q)}" oninput="q=this.value;results.innerHTML=table(page)">${page===7?'':`<select onchange="cat=this.value;render()">${opt(categories(),cat,'All categories')}</select>`}${[4,6].includes(page)?`<select onchange="filter=this.value;render()">${opt([...statuses(page),'open'],filter,'All statuses')}</select>`:''}${button('Clear',"cat=market='';go(page)",'link')}</div>${button('Export CSV','csv()')}</div>${report?'<div class="note">'+E(report.Report)+' · '+E(report.Notes)+'</div>':''}${filter==='lower'||filter==='fields'?'<div class="pad">'+(filter==='lower'?'Below your price':'Missing product details')+'</div>':''}${page===5?'<div class="pad muted">Each missing field or failed check costs 10 points. Review current category rules manually before marking a draft reviewed.</div>':''}${page===4?'<div class="pad muted">Products without images · '+list(1).filter(p=>!p['Image link']).map(p=>'<button style="display:inline-block;margin:4px" onclick="edit(4,-1,d[1]['+d[1].indexOf(p)+'].id)">'+E(p.Product)+'</button>').join('')+'</div>':''}<div id="results">${table(page)}</div></article>`}
+function runReport(i){let r=d[7][i];market=r.Marketplace;cat=r.Category;go(names.indexOf(r.View));report=r;render()}
+function download(name,data){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+function csv(){let keys=[...new Set([...heads[page],...fields[page===5?1:page].filter(k=>k!=='Product reference')])];download(names[page]+'.csv','\ufeff'+[keys,...rows(page).map(r=>keys.map(k=>value(r,k,page)))].map(row=>row.map(x=>'"'+String(x).replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n'))}
+const statuses=n=>n===4?['Requested','In progress','In review','Done']:['To do','In progress','Done']
+function show(t,body){modal.innerHTML='<div class="row"><h2>'+E(t)+'</h2>'+button(ic(12),'modal.close()','')+'</div>'+body;modal.showModal();modal.scrollTop=0}
+function edit(n,i=-1,pid){
+if([2,3,4,6].includes(n)&&!d[1].length)return show('Add a product first',button('Add product','edit(1)'))
+let old=d[n][i],r=old||{'Product reference':pid||list(1)[0]?.id,Marketplace:market,Category:cat,Observed:today(),Due:today()},p=ref(r)||r
+let html=fields[n].map(k=>{
+let v=r[k]??'',choices=({Marketplace:markets,Status:statuses(n),'Policy review':['Pending','Reviewed'],View:names.slice(1,7)})[k],attrs=' name="'+k+'" '+([fields[n][0],'SKU','Product reference','Observed'].includes(k)?'required':'')
+let el=k==='Product reference'?'<select'+attrs+'>'+d[1].map(x=>'<option value="'+x.id+'" '+(x.id===v?'selected':'')+'>'+E(x.Product+' · '+x.Marketplace+' · '+x.SKU)+'</option>').join('')+'</select>':choices?'<select'+attrs+'>'+opt(choices,v,n===7&&k==='Marketplace'?'All marketplaces':'')+'</select>':['Description','Brief','Notes','Attributes','Guidelines','Prompt'].includes(k)?'<textarea'+attrs+'>'+E(v)+'</textarea>':'<input'+attrs+' value="'+E(v)+'" type="'+(['Observed','Due'].includes(k)?'date':['Price','Rank','Search volume','Cost','Fees'].includes(k)?'number':k.includes('link')||k.includes('URL')?'url':'text')+'" min="'+(['Search volume','Cost','Fees'].includes(k)?0:k==='Price'?0.01:1)+'" step="'+(['Price','Cost','Fees'].includes(k)?'0.01':'1')+'">'
+return '<label>'+k+el+'</label>'
+}).join('')
+show((old?'Edit ':'New ')+types[n],(old&&n===1?'<div class="note">Quality '+score(r)+'% · '+E(gaps(r).join(', ')||'All checks complete')+'</div>':'')+'<form id="editor">'+html+'<div id="warn" class="muted"></div></form><div class="flex wrap">'+button('Save '+types[n],"editor.requestSubmit()","primary")+(n===1?button('Build draft','draft()'):'')+([1,4].includes(n)?button(ic(14)+' AI prompt','promptFor('+n+')'):'')+(old?button('Delete','removeRow('+n+','+i+')','link'):'')+'</div><div id="promptBox"></div>'+(old&&n===1?'<p>Save edits before starting a linked record.</p><div class="flex wrap">'+[2,3,4,6].map(m=>button('+ '+types[m],'edit('+m+',-1,d[1]['+i+'].id)')).join('')+'</div>':''))
+editor.onsubmit=e=>{e.preventDefault();let x={...r,...Object.fromEntries(new FormData(editor))};if(n===7)delete x['Product reference'];if(n===1){if(d[1].some(y=>y!==old&&y.SKU.toLowerCase()===x.SKU.toLowerCase()&&y.Marketplace===x.Marketplace)){warn.textContent='SKU already exists on this marketplace.';return}x.id=x.id||crypto.randomUUID();delete x['Product reference'];if(old&&fields[1].some(k=>k!=='Policy review'&&x[k]!=old[k]))x['Policy review']='Pending'}
+if(old)d[n][i]=x;else d[n].unshift(x)
+if(n===4&&x.Status==='Done'&&x['Image link']&&confirm('Use this image link in the product draft?'))Object.assign(ref(x),{'Image link':x['Image link'],'Policy review':'Pending'})
+modal.close();cat=market=q=filter='';report=null;if(page!==5||n!==1)page=n;save()}
+}
+function removeRow(n,i){if(n===1&&[2,3,4,6].some(m=>d[m].some(r=>ref(r)===d[1][i])))return alert('Remove or reassign linked records first.');if(confirm('Delete this record?')){d[n].splice(i,1);modal.close();save()}}
+function draft(){
+let x=Object.fromEntries(new FormData(editor));if((x.Title||x.Description)&&!confirm('Replace the title and description with a template draft?'))return
+editor.elements.Title.value=[x.Product,x.Color,x.Size].filter(Boolean).join(' | ')
+editor.elements.Description.value=[x.Product,...['Material','Color','Size'].filter(k=>x[k]).map(k=>k+': '+x[k])].join('\n')
+}
+function promptFor(n){
+let r=Object.fromEntries(new FormData(editor)),p=n===1?r:ref(r)
+let msg=(n===1?'Write an original marketplace title, description and bullets using only verified details below. Use the keyword naturally. Flag missing facts and unsupported claims. ':'Create a draft product photo using my attached reference. Ask me for the photo first if missing. Preserve exact color, size, packaging and details. No added text, logos, props or watermarks. Use a white background for main images. Shot: '+r.Shot+' '+r.Brief+' '+(r.Guidelines||''))+' Check current '+p.Marketplace+' category rules where available and flag anything unverified. Draft only. Product data: '+JSON.stringify(Object.fromEntries(['Product','Marketplace','Category','Color','Size','Material','Attributes','Keyword','Title','Description'].map(k=>[k,p[k]])))
+if(n===4){msg=r.Prompt||msg;editor.elements.Prompt.value=msg}
+promptBox.innerHTML='<div class="note">Review the prompt before sharing product details. Paste the result back into the draft or add the image URL. Verify current marketplace rules manually.<label>Editable prompt<textarea id="msg">'+E(msg)+'</textarea></label><div class="flex">'+button('Copy prompt',"navigator.clipboard.writeText(msg.value).then(()=>this.textContent='Copied').catch(()=>msg.select())")+'<a href="https://chatgpt.com/" target="_blank" rel="noopener">Open ChatGPT</a></div></div>'
+if(n===4)document.getElementById("msg").oninput=e=>editor.elements.Prompt.value=e.target.value;document.getElementById("msg").scrollIntoView({block:'nearest'})
+}
+function searchAll(){show('Search workspace','<label><input autofocus placeholder="Product, keyword, seller…" oninput="findRows(this.value)"></label><div id="matches"></div>');findRows('')}
+function findRows(s){matches.innerHTML=[1,2,3,4,6,7].flatMap(n=>d[n].map((r,i)=>JSON.stringify(r).toLowerCase().includes(s.toLowerCase())?button(ic(n)+E(r[fields[n][0]])+' · '+types[n],'edit('+n+','+i+')','action'):'')).join('')||'No results'}
+document.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key==='k'){e.preventDefault();searchAll()}}
+document.querySelector('main').addEventListener('click',e=>{if(!e.target.closest('.mobile'))side.classList.remove('open')},true)
+function backup(){show('Workspace settings','<p>Back up before clearing records. History retains one snapshot per day in this browser. Sample trends are illustrative.</p><br>'+button('Download JSON backup',"download('COMVAYU.json',JSON.stringify(d))")+'<br>'+button('Clear workspace','clearData()'))}
+function clearData(){if(confirm('Clear ALL records and history, including your edits?')){d={1:[],2:[],3:[],4:[],6:[],7:[],history:[]};market=cat='';go(0);save()}}
+render()
+
+</script></body></html>
