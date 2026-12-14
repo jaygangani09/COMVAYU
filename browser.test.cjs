@@ -15,6 +15,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   t.after(()=>browser.close())
   const p=await browser.newPage({viewport:{width:1366,height:820}})
   p.setDefaultTimeout(7000)
+  p.on('console',msg=>{if(msg.type()==='error')console.error(msg.text().slice(0,150))})
   const errors=[]
   p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
   const click=name=>p.getByRole('button',{name,exact:true}).click()
@@ -41,7 +42,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
     await route.fulfill({json:{answer:'Simulated response'}})
   })
   await field('Upload product image').setInputFiles({name:'test.png',mimeType:'image/png',buffer:fixture})
-  await field('Task').selectOption('custom')
+  await p.locator('#studio select').selectOption('custom').catch(async err=>{console.log(await p.locator('#studio').innerText());throw err})
   await field('Instructions').fill('Name the two colors')
   await click('AI prompt')
   await visible('Copy response')
