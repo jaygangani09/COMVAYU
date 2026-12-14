@@ -15,3 +15,9 @@ Open index.html in a modern browser. Use the same browser profile and file locat
 The ecommerce plan describes a broader operating system. The second workflow prioritizes human-reviewed drafts. This first slice uses manual evidence and never contacts a marketplace. Browser storage is device-specific, unencrypted and may be cleared. Use sample or non-sensitive records only. Avoid simultaneous tabs.
 
 Next build authenticated workspace storage with tenant isolation, audit history and tested backup restoration. Then add approved report imports and reconcile fees, returns and settlements before expanding into inventory, ads and supplier reporting. Keep competitor estimates separate from observed data. Add opt-in AI generation with source references, versioned marketplace checks and explicit review. Live publishing stays out of scope.
+
+## GitHub Actions
+
+- [Dashboard CI](../../actions/workflows/ci.yml) runs the Node 24 smoke tests on pull requests, pushes to main and manual runs. Successful main pushes and manual runs retain a downloadable dashboard for seven days.
+- Dependabot checks the workflow actions every Monday and groups version updates for review. It does not merge changes.
+- [Deploy dashboard to GitHub Pages](../../actions/workflows/pages.yml) is manual. Before publishing, confirm site visibility and Pages availability in Settings → Pages and choose GitHub Actions as the source. Select main, check the publish box and run the workflow. It retests and deploys only the packaged index.html. Browser records stay on their original device and origin.
