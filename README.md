@@ -52,3 +52,9 @@ Image studio offers private prompt writing. Text-to-image generation uses Cloudf
 Open AI assistant beside the marketplace filter without creating a product. Choose a JPEG, PNG or WebP up to 5 MB, then choose a task and edit the instructions. AI prompt sends the resized photo and text directly to Cloudflare Workers AI. Gemma 4 handles photo questions, FLUX.2 Klein 4B handles reference-based image generation and FLUX.1 Schnell remains available for text-only images. Image generation requires confirmation. Outputs are editable text or a downloadable preview. To retain a generated image, choose Upload to private storage. The original photo is never automatically attached to a catalog record.
 
 New request is for tracking work and attaching images. It has no AI actions.
+
+## Phase 4 CSV imports
+
+Use Orders or Competitors → Import CSV. Download the template, select one marketplace, map columns and preview changes. Use YYYY-MM-DD and INR unit prices. Correct all errors before importing. Unmapped customer fields are excluded from saved records.
+
+Consolidate each order ID and SKU per marketplace into one line. Reimporting updates its status. Only delivered lines count toward gross sales, before fees and taxes. Competitor observations require a matching catalog SKU. Price changes reflect imported observations. These imports do not connect to a store or publish changes.

@@ -159,12 +159,14 @@ function prepareImport(rows,kind,channel,mapping){
   const catalog=new Map(d[1].map(p=>[productKey(p.Marketplace,p.SKU),p]))
   const changes=[],errors=[],seen=new Set()
   let unchanged=0,updates=0,unmatched=0
+  const marketplaces=rows[0].flatMap((h,i)=>lower(h)==="marketplace"?[i]:[])
   const indexes=cols.map(k=>mapping[k]).filter(v=>v>=0)
   if(new Set(indexes).size!==indexes.length)throw Error('Map each column only once.')
   for(let i=1;i<rows.length;i++){
     const line=rows[i]
     try{
       const requireValue=(ok,msg)=>{if(!ok)throw Error(msg)}
+      requireValue(marketplaces.every(j=>lower(line[j])===lower(channel)),"Marketplace must match the selected channel")
       requireValue(line.length===rows[0].length,'Column count differs from the header')
       const r=Object.fromEntries(cols.map(k=>[k,line[mapping[k]]||'']))
       requireValue(Object.values(r).every(s=>s.length<=1000),'A selected field exceeds 1,000 characters')
@@ -189,6 +191,7 @@ function prepareImport(rows,kind,channel,mapping){
         requireValue(!r['Source URL']||/^https?:\/\//i.test(r['Source URL']),'Check source URL')
         r['Product reference']=p.id
         delete r.SKU
+        for(const k of offerColumns.slice(5))if(!(mapping[k]>=0))delete r[k]
       }
       const id=key(r)
       requireValue(!seen.has(id),'Repeated key in this file. Consolidate duplicate rows.')
@@ -263,6 +266,7 @@ function importDialog(kind='orders'){
         const merged=added.concat(next)
         if(new Blob([JSON.stringify({...d,[field]:merged})]).size>3900000){summary.textContent='Workspace too large. Import fewer rows.';return}
         d[field]=merged
+        if(orders)orderFrom=orderTo=""
         market=channel.value;cat=q=filter='';report=null;page=orders?8:2
         modal.close();save()
       }
