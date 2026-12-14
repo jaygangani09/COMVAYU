@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · COMVAYU</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;place-items:center;background:#f7f8fc;color:#191d31;min-height:100dvh;font:15px/1.5 system-ui}main{background:white;padding:clamp(24px,6vw,44px);width:min(440px,94vw);border-radius:20px;border:1px solid #e6e7ef;box-shadow:0 20px 50px #27204d09}strong{display:flex;align-items:center;gap:10px;font-size:19px;letter-spacing:-.6px}h1{font-size:27px;margin:32px 0 6px;letter-spacing:-1px}p{color:#606882;margin:0 0 20px}label{font-weight:550;font-size:14px}input,button{width:100%;padding:13px;font:inherit;border:1px solid #d9dce6;border-radius:9px;margin:6px 0 16px}button{background:#6544e9;color:white;font-weight:600;cursor:pointer}#toggle{background:white;color:#583acf;border:0;margin:0;padding:4px}#error{color:#ad2443}button:disabled{opacity:.55}
+</style>
+<main><strong><svg width="32" height="34" viewBox="0 0 32 34"><path fill="#6843ed" d="M1 9L16 1l15 8-15 8zM1 17l5-3 10 6 10-6 5 3-15 8zM1 25l5-3 10 6 10-6 5 3-15 8z"/></svg>COMVAYU</strong>
+<h1>Welcome back</h1><p id="intro">Sign in to your private listing workspace.</p>
+<form><label>Username<input required autocomplete="username" name="name" minlength="3" maxlength="48" pattern="[a-zA-Z0-9._\-]{3,48}" title="Use letters, numbers, dots, hyphens or underscores"></label>
+<label>Password<input name="password" autocomplete="current-password" type="password" minlength="12" maxlength="256" required placeholder="At least 12 characters"></label>
+<label hidden id="invitation">Invitation code<input name="invite" type="password" autocomplete="off" disabled></label>
+<div id="error" role="alert"></div><button id="submitBtn">Sign in</button></form><button id="toggle">Create account with an invitation</button></main>
+<script>
+const form=document.querySelector('form')
+let signup=false
+toggle.onclick=()=>{
+ signup=!signup
+ invitation.hidden=form.elements.invite.disabled=!signup
+ form.elements.invite.required=signup
+ form.elements.password.autocomplete=signup?'new-password':'current-password'
+ document.querySelector('h1').textContent=signup?'Create your account':'Welcome back'
+ intro.textContent=signup?'Use the invitation from your workspace administrator. Save your password securely.':'Sign in to your private listing workspace.'
+ submitBtn.textContent=signup?'Create account':'Sign in'
+ toggle.textContent=signup?'Already registered? Sign in':'Create account with an invitation'
+ document.querySelector('#error').textContent=''
+}
+form.onsubmit=async e=>{
+ e.preventDefault()
+ submitBtn.disabled=toggle.disabled=true
+ try{
+  const res=await fetch(signup?'/api/signup':'/api/login',{method:'POST',headers:{'X-Comvayu':'1','Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(form)))})
+  if(!res.ok)throw Error((await res.json()).error)
+  location.replace('/')
+ }catch(e){document.querySelector('#error').textContent=e.message;submitBtn.disabled=toggle.disabled=false}
+}
+</script></html>

@@ -1,0 +1,63 @@
+const {createApp}=require('./server.cjs')
+const assert=require('node:assert/strict')
+const test=require('node:test')
+const fs=require('node:fs')
+const dir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'comvayu-'))
+const file=dir+'/test.sqlite'
+let server,url
+async function start(){
+  server=createApp(file,'invite')
+  await new Promise(ok=>server.listen(0,'127.0.0.1',ok))
+  url='http://127.0.0.1:'+server.address().port
+}
+const stop=()=>new Promise(ok=>server.close(ok))
+async function call(path,status,cookie='',method='GET',payload,extra={}){
+ const response=await fetch(url+path,{method,headers:{cookie,'X-Comvayu':'1',...extra},body:Buffer.isBuffer(payload)?payload:JSON.stringify(payload)})
+ assert.equal(response.status,status,path)
+ return response
+}
+test('private cloud storage survives restart and separates accounts',async t=>{
+ await start()
+ t.after(async()=>{if(server.listening)await stop();fs.rmSync(dir,{recursive:true})})
+ const login={name:'alice',password:'test-password-long',invite:'invite'}
+ assert.match(await (await call('/',200)).text(),/Welcome back/)
+ await call('/api/workspace',401)
+ await call('/server.cjs',401)
+ await call('/api/signup',403,'','POST',{...login,invite:'wrong'})
+ await call('/api/signup',403,'','POST',login,{origin:'https://example.invalid'})
+ const signup=await call('/api/signup',200,'','POST',login)
+ const header=signup.headers.get('set-cookie')
+ for(const k of ['HttpOnly','SameSite=Strict','Secure'])assert.ok(header.includes(k))
+ const a=header.split(';')[0]
+ assert.match(await (await call('/',200,a)).text(),/cloud.js/)
+ const state=await (await call('/api/workspace',200,a)).json()
+ const data={1:[{id:'p1',Product:'Cotton',SKU:'1'}],2:[],3:[],4:[],6:[],7:[],history:[]}
+ await call('/api/workspace',400,a,'PUT',{...state,data:{}})
+ await call('/api/images',415,a,'POST',Buffer.from('<svg/>'))
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
+ const image=await (await call('/api/images',200,a,'POST',png,{'If-Match':state.revision})).json()
+ await call('/api/workspace',200,a,'PUT',{...state,data})
+ await call('/api/workspace',409,a,'PUT',{...state,data})
+ const b=(await call('/api/signup',200,'','POST',{...login,name:'bob'})).headers.get('set-cookie').split(';')[0]
+ assert.equal((await (await call('/api/workspace',200,b)).json()).data,null)
+ assert.deepEqual(await (await call('/api/images',200,b)).json(),[])
+ await call(image.url,404,b)
+ await call(image.url,401)
+ await call('/api/workspace',409,b,'PUT',{...state,data})
+ await call('/api/logout',200,a,'POST')
+ await call('/api/workspace',401,a)
+ await stop()
+ await start()
+ await call('/api/login',401,'','POST',{...login,password:'wrong-password-1'})
+ const c=(await call('/api/login',200,'','POST',login)).headers.get('set-cookie').split(';')[0]
+ assert.deepEqual((await (await call('/api/workspace',200,c)).json()).data,data)
+ assert.deepEqual(Buffer.from(await (await call(image.url,200,c)).arrayBuffer()),png)
+ const revision=(await (await call('/api/workspace',200,c)).json()).revision
+ data[1][0]['Image link']=image.url
+ const saved=await (await call('/api/workspace',200,c,'PUT',{data,revision})).json()
+ await call(image.url,409,c,'DELETE',undefined,{'If-Match':saved.revision})
+ delete data[1][0]['Image link']
+ const cleared=await (await call('/api/workspace',200,c,'PUT',{data,revision:saved.revision})).json()
+ await call(image.url,200,c,'DELETE',undefined,{'If-Match':cleared.revision})
+ await call(image.url,404,c)
+})
