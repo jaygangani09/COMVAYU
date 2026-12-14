@@ -38,7 +38,7 @@ const cloud={
     show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p><br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Sign out','cloud.logout()'))
   },
   importLocal(){
-    if([1,2,3,4,6,7].some(n=>d[n].length))return alert('This workspace already contains records.')
+    if(d.orders?.length||[1,2,3,4,6,7].some(n=>d[n].length))return alert('This workspace already contains records.')
     try{
       const local=JSON.parse(localStorage['comvayu.v2']||'null') || (localStorage['comvayu.v1']?migrate(JSON.parse(localStorage['comvayu.v1'])):null)
       if(!local)return alert('No COMVAYU records found on this browser and site.')

@@ -41,6 +41,8 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await call('/api/ai',409,a,'POST',{})
  await call('/api/ai',400,a,'POST',{task:'invalid',input:'x'},{'If-Match':state.revision})
  const data={1:[{id:'p1',Product:'Cotton',SKU:'1'}],2:[],3:[],4:[],6:[],7:[],history:[]}
+ data.orders=[{'Order ID':'ORD-1',SKU:'1',Date:'2026-01-01',Marketplace:'Meesho',Quantity:'2','Unit price':'24',Status:'Pending'}]
+ await call('/api/workspace',400,a,'PUT',{...state,data:{...data,orders:[...data.orders,...data.orders]}})
  await call('/api/workspace',400,a,'PUT',{...state,data:{}})
  await call('/api/images',415,a,'POST',Buffer.from('<svg/>'))
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')

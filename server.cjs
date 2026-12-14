@@ -16,6 +16,18 @@ function valid(data) {
   const groups=[1,2,3,4,6,7]
   if(!data || !Array.isArray(data.history) || !groups.every(n=>Array.isArray(data[n]) &&
     data[n].every(r=>r && typeof r==='object' && !Array.isArray(r))))return false
+  if(data.orders!==undefined){
+    if(!Array.isArray(data.orders))return false
+    const seen=new Set()
+    for(const r of data.orders){
+      if(!r||!['Order ID','SKU','Date','Marketplace','Quantity','Unit price','Status'].every(k=>typeof r[k]==='string'&&r[k].length>0&&r[k].length<=1000))return false
+      if(!['Meesho','Flipkart','Shopify','Amazon','Other'].includes(r.Marketplace)||!['Pending','Shipped','Delivered','Cancelled','Returned','RTO'].includes(r.Status))return false
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(r.Date)||!Number.isFinite(Date.parse(r.Date))||new Date(r.Date).toISOString().slice(0,10)!==r.Date||!/^\d{1,9}(\.\d{1,2})?$/.test(r['Unit price'])||!/^\d{1,5}$/.test(r.Quantity)||+r.Quantity<1)return false
+      const key=JSON.stringify([r.Marketplace,r['Order ID'],r.SKU.trim().toLowerCase()])
+      if(seen.has(key))return false
+      seen.add(key)
+    }
+  }
   const ids=new Set(data[1].map(p=>p.id))
   return ids.size===data[1].length && data[1].every(p=>typeof p.id==='string' && /^[\w-]{1,80}$/.test(p.id)
     && typeof p.SKU==='string' && typeof p.Product==='string' && ['Title','Keyword'].every(k=>!p[k]||typeof p[k]==='string')) &&
