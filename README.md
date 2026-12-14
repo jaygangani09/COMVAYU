@@ -91,3 +91,13 @@ const request = { method: 'POST', body, headers: {
 ### Pricing
 
 Product catalog → edit product → enter Price, Cost and Fees → AI assistant → Recommend a price. The suggestion uses the latest price from each seller in the past 30 days, takes their median and applies the entered cost plus fees as a floor. Without recent observations it holds the current price or raises it to that floor. Review any missing costs, taxes and desired profit. Generate draft sends the reviewed calculation to private Ollama for an explanation only.
+
+## Phase 5 inventory
+
+Open Inventory and set an opening count per product listing. Enter the physical quantity including any units already reserved, then record reservations separately. Each catalog ID has independent stock, even if another marketplace uses the same SKU. Uncounted products are excluded from alerts. Set a threshold to show an overview alert at or below that available quantity. The default of zero alerts only when out of stock.
+
+- Receive and Return add sellable stock. Damage and Ship subtract unreserved units.
+- Reserve sets units aside. Release cancels a reservation. Ship reserved removes both the reservation and its physical units.
+- Count replaces the physical balance while retaining reservations. Set threshold only changes the alert level. Add a note to explain corrections.
+- Orders and imports never adjust balances automatically. Record each physical movement once. No marketplace inventory is published.
+- History uses IST in the dialog and UTC in CSV. Stock and history exports respect the current filters. Hosted workspaces preserve the saved journal and require corrections as new entries. Keep inventory.js beside index.html when opening the dashboard offline.

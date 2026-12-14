@@ -54,6 +54,9 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const image=await (await call('/api/images',200,a,'POST',png,{'If-Match':state.revision})).json()
  await call('/api/workspace',200,a,'PUT',{...state,data})
  await call('/api/workspace',409,a,'PUT',{...state,data})
+ const savedStock=await (await call('/api/workspace',200,a)).json()
+ await call('/api/workspace',409,a,'PUT',{revision:savedStock.revision,data:{...data,stock:[]}})
+ await call('/api/workspace',409,a,'PUT',{revision:savedStock.revision,data:{...data,stock:[{...opening,units:9}]}})
  const b=(await call('/api/signup',200,'','POST',{...login,name:'b'+Date.now()})).headers.get('set-cookie').split(';')[0]
  assert.equal((await (await call('/api/workspace',200,b)).json()).data,null)
  assert.deepEqual(await (await call('/api/images',200,b)).json(),[])

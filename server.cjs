@@ -245,6 +245,11 @@ async function createApp(folder,invite,secure=true){
       if(route==='PUT /api/workspace'){
         const payload=await body(req,4*MB)
         check(valid(payload?.data),400,'Invalid workspace or missing product reference.')
+        const previous=await one("SELECT workspace->'stock' AS stock FROM cv_users WHERE id=$1 AND revision=$2",user.id,String(payload.revision))
+        if(previous?.stock?.length){
+          const next=payload.data.stock
+          check(next&&next.length>=previous.stock.length&&require('node:util').isDeepStrictEqual(previous.stock,next.slice(0,previous.stock.length)),409,'Stock history changed. Reload and record a new movement.')
+        }
         const revision=token()
         const result=await sql('UPDATE cv_users SET workspace=$1,revision=$2 WHERE id=$3 AND revision=$4',JSON.stringify(payload.data),revision,user.id,String(payload.revision))
         check(result.rowCount,409,'Workspace changed in another tab. Download your changes before reloading.')

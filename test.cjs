@@ -50,3 +50,35 @@ d[2]=[100,150,180].map((Price,i)=>({Price,Seller:String(i),'Product reference':'
 assert.ok(pricePlan(priceInput,'p').includes('Test price INR 190.00'))
 assert.ok(pricePlan(priceInput,'other').includes('Test price INR 350.00'))
 `)
+
+check({},`
+d[1]=[{id:'p',Product:'Cup',SKU:'001',Marketplace:'Amazon'},{id:'q',Product:'Cup',SKU:'001',Marketplace:'Meesho'}]
+d.stock=[]
+function record(type,units,product='p'){
+ const m={id:'m'+d.stock.length,type,units,product,at:new Date().toISOString(),note:''}
+ const result=stockBalances(d[1],[...d.stock,m]).get(product)
+ d.stock.push(m)
+ return result
+}
+assert.throws(()=>record('Receive',1))
+assert.equal(record('Count',0).status,'Out of stock')
+record('Receive',15)
+record('Set threshold',4)
+record('Reserve',11)
+assert.equal(inventoryRows('','Restock').length,1)
+assert.throws(()=>record('Count',10))
+assert.throws(()=>record('Ship',5))
+assert.equal(record('Release',4).available,8)
+assert.equal(record('Ship reserved',7).onHand,8)
+assert.equal(record('Damage',5).status,'Low stock')
+assert.equal(record('Return',3).status,'In stock')
+assert.equal(record('Ship',6).status,'Out of stock')
+assert.equal(inventoryRows('','Not counted').length,1)
+assert.equal(record('Count',10,'q').available,10)
+market='Amazon'
+assert.equal(inventoryRows()[0].available,0)
+go(9)
+assert.ok(view.innerHTML.includes('Update stock'))
+assert.ok(stockAlert().includes('Review inventory'))
+`)
+console.log('Stock movement, reservation, listing isolation and threshold tests passed')
