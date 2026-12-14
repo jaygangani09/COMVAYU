@@ -1,0 +1,103 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>COMVAYU · Seller workspace</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f7;color:#142d35;font:15px/1.5 system-ui}header{background:#10343b;color:white;padding:22px 5%}strong{letter-spacing:3px}header span{float:right;color:#adead8}main{max-width:1240px;margin:auto;padding:28px 5%}nav,.row,.grid{display:flex;gap:10px;align-items:center;flex-wrap:wrap}nav{border-bottom:1px solid #cadada;padding-bottom:16px}button,input,textarea,select{font:inherit;border:1px solid #cedcdc;background:white;border-radius:8px;padding:9px 13px;color:inherit;max-width:100%}button{cursor:pointer;font-weight:550}nav button{background:none;border:none}button:hover,.active,.primary{background:#076d61;color:white}h1{font-size:32px;letter-spacing:-1px;margin:22px auto 22px 0}article,section,dialog{background:white;border:1px solid #dae4e3;border-radius:15px;padding:20px}article{flex:1;min-width:135px}b{display:block;font-size:28px}section{overflow:auto;margin-top:18px}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:14px 10px;border-bottom:1px solid #edf1f1;min-width:106px;max-width:320px;overflow-wrap:anywhere}th,small,label{color:#506970;font-size:13px}progress{accent-color:#078875;width:80px}dialog{width:540px;color:inherit}dialog::backdrop{background:#102b3899}label{display:block;margin:12px 0}label>*{display:block;width:100%;font-size:16px}textarea{min-height:100px}pre{white-space:pre-wrap;font:inherit}footer{margin:22px 0;color:#52696b}#notice{color:#a32b20}
+</style>
+<header><span>Drafts only · Local</span><strong>◈ COMVAYU</strong></header>
+<main><nav></nav><p id="notice"></p><div class="row"><h1></h1><button id="add" class="primary"></button></div>
+<div class="row"><select aria-label="Marketplace" id="market"></select><input id="query" placeholder="Search SKU, name or category" aria-label="Search products"><button id="csv">Export CSV</button></div>
+<div id="results"></div><footer>Saved in this browser only. Export before clearing browser data. All prices in INR.</footer></main>
+<dialog><form><h2></h2><div id="fields"></div><pre></pre><button class="primary">Save record</button> <button type="button" id="cancel">Cancel</button></form></dialog>
+<script>
+const $=s=>document.querySelector(s), markets=['Meesho','Flipkart','Shopify','Amazon','Other']
+const schema={
+Catalog:{SKU:'required',Product:'required',Marketplace:markets,Category:'',Price:'number',Cost:'number',Fees:'number',Attributes:'text',Title:'',Description:'text'},
+Competitors:{Listing:'required',URL:'url',Price:'number',Attributes:'text',Observed:'date'},
+Keywords:{Keyword:'required',Rank:'rank',Volume:'number',Observed:'date'},
+'Image studio':{Brief:'required',Guidelines:'text',Prompt:'text',Status:['Requested','In review','Approved','Revise']},
+Tasks:{Action:'required',Due:'date',Status:['Open','In progress','Done']}}
+const tabs=['Overview','Catalog','Competitors','Keywords','Image studio','Quality','Tasks','Reports']
+const escapeHTML=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const options=(items,value)=>items.map(i=>'<option '+(value===i?'selected':'')+'>'+escapeHTML(i)+'</option>').join('')
+const missing=p=>['Category','Price','Attributes','Title','Description'].filter(k=>!p[k]||k==='Price'&&+p[k]<=0)
+const score=p=>100-20*missing(p).length
+const money=n=>'₹'+n.toFixed(2)
+const margin=p=>p.Price&&p.Cost&&p.Fees?money(p.Price-p.Cost-p.Fees):'—'
+const key='comvayu.v1'
+let data={Catalog:[],Competitors:[],Keywords:[],'Image studio':[],Tasks:[]},page='Overview',rows,head,records
+try{data=JSON.parse(localStorage.getItem(key))||data}catch{$('#notice').textContent='Storage unavailable. Check browser settings.';$('#add').disabled=true}
+const product=r=>data.Catalog.find(p=>p.id===r.parent)||r
+const identity=p=>[p.SKU,p.Marketplace,p.Product].join(' · ')
+$('#market').innerHTML=options(['All marketplaces',...markets])
+function render(){
+$('nav').innerHTML=tabs.map(t=>'<button class="'+(page===t?'active':'')+'">'+t+'</button>').join('')
+$('h1').textContent=page
+const kind=schema[page]?page:'Catalog'
+$('#add').textContent='+ '+({Catalog:'Add product',Competitors:'Add competitor',Keywords:'Track keyword','Image studio':'Request image',Tasks:'Add task'})[kind]
+const products=data.Catalog.filter(p=>(!$('#market').selectedIndex||p.Marketplace===$('#market').value)&&(identity(p)+' '+p.Category).toLowerCase().includes($('#query').value.toLowerCase()))
+records=data[kind].filter(r=>products.includes(product(r)))
+let content=''
+if(page==='Overview'){
+const stats={'Products':products.length,'Avg. completeness':products.length?Math.round(products.reduce((n,p)=>n+score(p),0)/products.length)+'%':'—','Open tasks':data.Tasks.filter(t=>products.includes(product(t))&&t.Status!=='Done').length,'Missing fields':products.reduce((n,p)=>n+missing(p).length,0)}
+content='<div class="grid">'+Object.entries(stats).map(([k,v])=>'<article>'+k+'<b>'+v+'</b></article>').join('')+'</div>'
+}
+head=['Product',...Object.keys(schema[kind])]
+rows=records.map(r=>[identity(product(r)),...Object.keys(schema[kind]).map(k=>r[k])])
+if(kind==='Catalog'){
+head=['Product','Category','Price','After costs','Complete','Next action','Change since first save']
+rows=records.map(p=>[identity(p),p.Category,p.Price?money(+p.Price):'—',margin(p),score(p)+'%',missing(p).length?'Add '+missing(p).join(', '):'Review marketplace rules',score(p)-p.history[0].score+' pp'])
+}
+if(kind==='Competitors'){head.push('Our price','Their price − ours','Our attributes');rows.forEach((r,i)=>{const p=product(records[i]),v=records[i].Price;r.push(p.Price,v&&p.Price?money(v-p.Price):'—',p.Attributes)})}
+if(page==='Reports')content+='<p>Choose a view to export with the current filters.</p><div class="row">'+Object.keys(schema).map(k=>'<button data-report="'+k+'">'+k+' CSV</button>').join('')+'</div>'
+if(page==='Quality')content+='<p>Each of five completed fields adds 20 points. Review image rights and marketplace rules manually.</p>'
+$('#results').innerHTML=content+'<section>'+(rows.length?'<table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'<th></th></tr></thead><tbody>'+rows.map((r,i)=>'<tr>'+r.map((v,j)=>'<td>'+escapeHTML(v)+(head[j]==='Complete'?'<br><progress max="100" value="'+parseInt(v)+'"></progress>':'')+'</td>').join('')+'<td><button data-edit="'+i+'">Edit</button></td></tr>').join('')+'</tbody></table>':data.Catalog.length?'No matching records. Check filters or add a record.':'Start by adding a product with its SKU and marketplace.')+'</section>'
+$('#results').querySelectorAll('[data-edit]').forEach(btn=>btn.onclick=()=>edit(kind,records[btn.dataset.edit]))
+$('#results').querySelectorAll('[data-report]').forEach(btn=>btn.onclick=()=>{page=btn.dataset.report;render();download();page='Reports';render()})
+$('#add').onclick=()=>edit(data.Catalog.length?kind:'Catalog')
+if(!data.Catalog.length)$('#add').textContent='+ Add product'
+}
+function edit(kind,r={}){
+const d=$('dialog'),f=$('form'),linked=kind!=='Catalog'
+$('h2').textContent=kind
+$('#fields').innerHTML=(linked?'<label>Product<select name="parent">'+data.Catalog.map(p=>'<option value="'+p.id+'" '+(p.id===r.parent?'selected':'')+'>'+escapeHTML(identity(p))+'</option>').join('')+'</select></label>':'')+Object.entries(schema[kind]).map(([k,t])=>{
+const v=escapeHTML(r[k]),name=' name="'+k+'"'
+return '<label>'+k+(Array.isArray(t)?'<select'+name+'>'+options(t,r[k])+'</select>':t==='text'?'<textarea'+name+'>'+v+'</textarea>':'<input'+name+' value="'+v+'" '+(t==='required'?'required pattern=".*\\S.*"':t==='date'?'type=date':t==='rank'?'type="number" min="1"':'type="'+(t||'text')+'" min="0" step="0.01"')+'>')+'</label>'
+}).join('')
+$('pre').textContent=(r.history||[]).map(h=>h.date+' · '+h.score+'% complete').join('\n')
+if(['Catalog','Image studio'].includes(kind)){
+const btn=document.createElement('button');btn.type='button';btn.textContent=linked?'Prepare image prompt':'Prepare listing draft'
+$('#fields').append(btn)
+btn.onclick=()=>{
+const a=Object.fromEntries(new FormData(f)),p=linked?product(a):a
+if(linked)f.elements.Prompt.value='Create a faithful product photo for '+p.Marketplace+' of '+p.Product+'. '+p.Attributes+'. '+a.Brief+'. Follow these supplied guidelines: '+a.Guidelines+'. Avoid invented features, badges or text.'
+else {
+const terms=data.Keywords.filter(k=>k.parent===r.id).map(k=>k.Keyword)
+f.elements.Title.value||=[p.Product,p.Attributes].filter(Boolean).join(' – ')
+f.elements.Description.value||=[p.Product,p.Category,p.Attributes].filter(Boolean).join('. ')
+$('pre').textContent='AI prompt to copy and review\nDraft a '+p.Marketplace+' listing for '+p.Product+' using only these facts: '+p.Attributes+'. Consider relevant keywords: '+terms.join(', ')+'. Flag missing details and omit unsupported claims.'
+}}
+}
+f.onsubmit=e=>{
+e.preventDefault()
+const item={id:r.id||crypto.randomUUID(),...Object.fromEntries([...new FormData(f)].map(([k,v])=>[k,v.trim()]))}
+if(!linked){
+if(data.Catalog.some(p=>p.id!==item.id&&p.Marketplace===item.Marketplace&&p.SKU.toLowerCase()===item.SKU.toLowerCase()))return alert('SKU already exists on this marketplace.')
+item.history=[...r.history||[],{date:new Date().toLocaleString(),score:score(item)}]
+}
+const next={...data,[kind]:r.id?data[kind].map(v=>v===r?item:v):[...data[kind],item]}
+try{localStorage.setItem(key,JSON.stringify(next))}catch{return alert('Save failed. Check available browser storage.')}
+data=next;d.close();$('#query').value='';$('#market').selectedIndex=0;render()
+}
+d.showModal()
+}
+function download(){
+const cell=v=>'"'+String(v??'').replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"'
+const source=page==='Catalog'?[[...Object.keys(schema.Catalog)],...records.map(r=>Object.keys(schema.Catalog).map(k=>r[k]))]:[head,...rows]
+const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+source.map(row=>row.map(cell).join(',')).join('\r\n')],{type:'text/csv'}));a.download='COMVAYU-'+page+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
+$('nav').onclick=e=>{if(e.target.tagName==='BUTTON'){page=e.target.textContent;render()}}
+$('#market').onchange=$('#query').oninput=render
+$('#cancel').onclick=()=>$('dialog').close()
+$('#csv').onclick=download
+render()
+</script></html>
+
