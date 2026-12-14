@@ -58,3 +58,36 @@ New request is for tracking work and attaching images. It has no AI actions.
 Use Orders or Competitors → Import CSV. Download the template, select one marketplace, map columns and preview changes. Use YYYY-MM-DD and INR unit prices. Correct all errors before importing. Unmapped customer fields are excluded from saved records.
 
 Consolidate each order ID and SKU per marketplace into one line. Reimporting updates its status. Only delivered lines count toward gross sales, before fees and taxes. Competitor observations require a matching catalog SKU. Price changes reflect imported observations. These imports do not connect to a store or publish changes.
+
+## Marketplace developer setup
+
+Run `node --test markets.test.cjs` without credentials. GitHub Actions uses isolated PostgreSQL, Redis and Chrome. Production credentials are never needed in CI.
+
+One seller workspace per deployment. Use Orders → Marketplace connections → Developer setup to find its numeric ID. Set MARKETPLACE_OWNER_ID in the server environment. Check the ID carefully before enabling any provider. Keep all secrets server-side and rotate them when changing sellers.
+
+- Amazon India SP-API requires AMAZON_CLIENT_ID, AMAZON_CLIENT_SECRET and AMAZON_REFRESH_TOKEN with seller authorization for Orders and Product Pricing. Reads updates from the last seven days and new-condition offers on 15 rotating catalog SKUs per poll. Prices exclude shipping. A shipped order is not counted as delivered. Pending items without prices wait for a later update.
+- Flipkart requires FLIPKART_APP_ID and FLIPKART_APP_SECRET for the seller's own app. Reads shipments placed within seven days. This does not reconcile older orders or separate returns feeds.
+- Meesho requires your own authorized partner adapter. MEESHO_BRIDGE_SECRET must be a random shared secret of at least 32 characters. This is a COMVAYU contract, not an official Meesho endpoint.
+
+Polls run at startup and every 15 minutes with a Redis lease. Refresh the workspace after saving to apply staged changes. Orders match by marketplace, order ID and case-insensitive SKU. A repeated key in one batch rejects the batch. Matching imported orders can be updated. Catalog SKU matches must be unique for offer history. Latest observation per Indian calendar day replaces that day's price. Use CSV for older history, corrections and other competitors. No listings or prices are published.
+
+### Signed partner example
+
+Send POST /api/partners/meesho over HTTPS. The following Node.js example creates the request locally without sending it. Supply INR numbers, ISO dates and statuses Pending, Shipped, Delivered, Cancelled, Returned or RTO. Omit all customer details. Use a fresh Unix timestamp within five minutes. Retry a failed delivery with a fresh signature.
+
+~~~js
+const body = JSON.stringify({
+  orders: [{ id: 'M1', sku: 'A', quantity: 2, date: '2026-12-10', unitPrice: 250, status: 'Delivered' }],
+  offers: [{ sku: 'A', seller: 'Example', title: 'Cup', price: 249 }]
+})
+const time = String(Math.floor(Date.now()/1000))
+const signature = require('node:crypto').createHmac('sha256', process.env.MEESHO_BRIDGE_SECRET)
+  .update(time + '.' + body).digest('hex')
+const request = { method: 'POST', body, headers: {
+  'content-type': 'application/json', 'x-timestamp': time, 'x-signature': signature
+}}
+~~~
+
+### Pricing
+
+Product catalog → edit product → enter Price, Cost and Fees → AI assistant → Recommend a price. The suggestion uses the latest price from each seller in the past 30 days, takes their median and applies the entered cost plus fees as a floor. Without recent observations it holds the current price or raises it to that floor. Review any missing costs, taxes and desired profit. Generate draft sends the reviewed calculation to private Ollama for an explanation only.
