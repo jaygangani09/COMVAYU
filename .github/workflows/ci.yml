@@ -31,10 +31,10 @@ jobs:
       TEST_DATABASE_URL: postgres://postgres:ci-only@127.0.0.1:5432/comvayu_test
       TEST_REDIS_URL: redis://127.0.0.1:6379
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
@@ -44,7 +44,7 @@ jobs:
       - run: node --test browser.test.cjs
       - name: Package tested dashboard
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: COMVAYU-dashboard
           path: |
