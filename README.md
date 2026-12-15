@@ -111,3 +111,11 @@ Open Finances after importing orders. Filter by marketplace, order date, reconci
 - Record settlement uses cumulative totals for one marketplace, order ID and SKU. For a payout covering multiple lines, allocate only each line's share. Combine partial payments and refunds. Use the latest settlement date and enter a reference. Saving replaces the prior totals for that line.
 - Expected payout equals sales minus fees plus signed adjustments. Profit equals expected payout minus product cost. Difference equals net paid minus expected payout. A negative difference means a shortfall. Payout differences are shown separately from profit.
 - When order details change, review the previous totals before including them again. Date filters use order dates, including for payout totals. Only costs and deductions entered here are covered. No bank transfers, tax calculations or automatic statement imports are performed.
+
+## Phase 7 advertising and campaign analytics
+
+Use Advertising → Add campaign day or Download template. Replace the sample row with daily results before importing. Submit one aggregate per marketplace, campaign ID and date. Use consistent IDs and attribution windows. Reports use INR and accept up to 2,000 rows per import. Campaign ID is case-sensitive.
+
+The CSV columns are Marketplace, Campaign ID, Campaign, Date (YYYY-MM-DD), Impressions, Clicks, Orders, Spend, Sales and optional Budget. Orders and sales are attributed to ads. Use plain numbers without currency signs. Reimporting replaces matching daily results. Omitting the Budget column keeps previous budgets. A blank Budget cell clears the limit. Review the counts before confirming. Edit day allows corrections or removal from COMVAYU.
+
+Compare campaigns, marketplaces or dates. Bars show relative spend. Ratios use sums across filtered days. Missing denominators display a dash and export as blank. Spend above the daily budget and spend without sales are separate filters. Results do not modify order revenue or financial profit. No ad account connection, campaign publishing or budget changes are made. For offline use keep campaigns.js, finance.js and inventory.js beside index.html.

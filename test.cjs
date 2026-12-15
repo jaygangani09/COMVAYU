@@ -124,3 +124,39 @@ assert.ok(output.startsWith('\\ufeff"-1.23"'))
 assert.ok(output.includes("'=SUM(A1)"))
 assert.ok(output.includes("'-1.23"))
 `)
+
+check({},`
+const header=campaigns.fields
+const row=['Amazon','X','Summer, sale','2026-01-01','1000','50','5','100.00','500','99']
+const next=[...row]
+next[3]='2026-01-02'
+next.splice(4,6,'2000','100','0','200','0','')
+const batch=campaigns.prepare([],csvRows(makeCSV([header,row,next])))
+assert.equal(batch.added,2)
+d.ads=batch.rows
+assert.ok(campaigns.validate(d.ads))
+const x=campaigns.total(d.ads)
+assert.equal(x.over,1)
+assert.equal(x.budgetDays,1)
+assert.deepEqual(campaigns.metrics(x),{ROAS:'1.67','ACoS %':'60.00','CTR %':'5.00','CPC INR':'2.00','Conversion %':'3.33','Cost per order INR':'60.00'})
+assert.ok(Object.values(campaigns.metrics(campaigns.total([]))).every(v=>v===''))
+assert.equal(campaigns.metrics(campaigns.total([d.ads[1]]))['ACoS %'],'')
+assert.equal(campaigns.metrics(campaigns.total([d.ads[1]])).ROAS,'0.00')
+assert.throws(()=>campaigns.prepare([],[header,row,row]))
+for(const bad of [{Clicks:'1001'},{Date:'2026-02-30'},{Orders:'1.2'},{Spend:'-1'},{Sales:'20.001'},{Campaign:'=formula'}])assert.ok(!campaigns.validate([{...d.ads[0],...bad}]))
+assert.equal(campaigns.prepare(d.ads,[header,row]).unchanged,1)
+const changed=row.slice(0,-1)
+changed[7]='42'
+const revised=campaigns.prepare(d.ads,[header.slice(0,-1),changed])
+assert.equal(revised.updated,1)
+assert.equal(revised.rows[0].Budget,'99')
+market=''
+go(11)
+assert.ok(view.innerHTML.includes('1.67×'))
+assert.ok(view.innerHTML.includes('Summer, sale'))
+filter='Over budget'
+assert.equal(adRows().length,1)
+filter='Spend without sales'
+assert.equal(adRows()[0].Date,'2026-01-02')
+`)
+console.log('Campaign reporting, CSV updates and budget tests passed')
