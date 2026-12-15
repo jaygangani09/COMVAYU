@@ -15,7 +15,7 @@
 const paths=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7 5l9 5','M4 20V10h4v10z M10 20V4h4v16z M16 20V7h4v13z','M14 14a6 6 0 1 0-4-4l-8 8v4h4v-3h3v-3z M16 8h.1','M3 4h18v16H3z M3 17l6-6 5 5 3-3 4 4 M16 8h.1','M12 2l9 4v6q0 6-9 10-9-4-9-10V6z M8 12l3 3 5-6','M9 4H4v17h16V4h-5 M9 2h6v5H9z M8 13l3 3 5-6','M5 2h10l4 4v16H5z M9 11h6 M9 15h6 M9 7h2','M17 17l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0','M12 5v14 M5 12h14','M9 6l6 6-6 6','M3 6h18 M3 12h18 M3 18h18','M6 6l12 12 M18 6L6 18','M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3','M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z M20 2v5 M17.5 4.5h5','M12 3L2 21h20z M12 10v4 M12 17v.2']
 const ic=(i,w=19)=>`<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8"><path d="${paths[i]}"/></svg>`
 const E=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const names=['Overview','Product catalog','Competitors','Keywords','Image studio','Listing quality','Tasks','Reports','Orders','Inventory','Finances','Advertising','Purchases'],markets=['Meesho','Flipkart','Shopify','Amazon','Other'],colors=['#6946ed','#2875e9','#099875','#de8216','#e5576a'],today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})
+const names=['Overview','Product catalog','Competitors','Keywords','Image studio','Listing quality','Tasks','Reports','Orders','Inventory','Finances','Advertising','Purchases','Forecasts'],markets=['Meesho','Flipkart','Shopify','Amazon','Other'],colors=['#6946ed','#2875e9','#099875','#de8216','#e5576a'],today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})
 const fields=[[],['Product','SKU','Marketplace','Category','Price','Material','Color','Size','Keyword','Title','Description','Image link','Policy review','Attributes','Cost','Fees'],['Seller','Product reference','Listing title','Price','Attributes','Keywords','Source URL','Observed'],['Keyword','Product reference','Competitor','Rank','Search volume','Observed'],['Shot','Product reference','Brief','Guidelines','Prompt','Image link','Status'],[],['Task','Product reference','Due','Status'],['Report','View','Marketplace','Category','Notes']]
 const types=['','product','competitor','keyword','request','','task','report']
 const hosted=typeof cloud!=='undefined'
@@ -63,10 +63,10 @@ const icon=(i,c)=>`<span class="icon" style="color:${c};background:${c}14">${ic(
 function go(n,f=''){page=n;q='';filter=f;report=null;modal.close();side.classList.remove('open');render();scrollTo(0,0)}
 const categories=()=>[...new Set(d[1].map(p=>p.Category).filter(Boolean))]
 function render(){if(hosted)queueMicrotask(()=>cloud.update());if(!page)cat='';
-side.innerHTML=`<div class="brand"><svg width="32" height="34" viewBox="0 0 32 34"><path fill="#6843ed" d="M1 9L16 1l15 8-15 8zM1 17l5-3 10 6 10-6 5 3-15 8zM1 25l5-3 10 6 10-6 5 3-15 8z"/></svg>COMVAYU</div>`+names.map((s,i)=>(i===0?'<small>WORKSPACE</small>':i===4?'<small>OPTIMIZATION</small>':i===6?'<small>MANAGEMENT</small>':'')+button(ic(i===12?1:i===11?4:i===10?2:i===9?6:i===8?1:i)+s,'go('+i+')',page===i?'active':'')).join('')+`<div class="bottom flex">${icon(13,colors[0])}<div>Draft mode<br><small style="padding:0;letter-spacing:0;font-weight:400">No store connected</small></div></div>`
+side.innerHTML=`<div class="brand"><svg width="32" height="34" viewBox="0 0 32 34"><path fill="#6843ed" d="M1 9L16 1l15 8-15 8zM1 17l5-3 10 6 10-6 5 3-15 8zM1 25l5-3 10 6 10-6 5 3-15 8z"/></svg>COMVAYU</div>`+names.map((s,i)=>(i===0?'<small>WORKSPACE</small>':i===4?'<small>OPTIMIZATION</small>':i===6?'<small>MANAGEMENT</small>':'')+button(ic(i===13?2:i===12?1:i===11?4:i===10?2:i===9?6:i===8?1:i)+s,'go('+i+')',page===i?'active':'')).join('')+`<div class="bottom flex">${icon(13,colors[0])}<div>Draft mode<br><small style="padding:0;letter-spacing:0;font-weight:400">No store connected</small></div></div>`
 topbar.innerHTML=`<div class="flex">${button(ic(11),"side.classList.toggle('open')",'mobile')}<span class="crumb muted">Workspace &nbsp; ${ic(10,14)}</span> ${names[page]}</div><div class="flex">${button(ic(8,17)+'<em style="font-style:normal">Search workspace</em><span>⌘ K</span>','searchAll()','search')}${d.demo?'<span class="pill">Sample data</span>':''}${hosted?'<button onclick="cloud.account()" aria-label="Account and sign out"><span id="sync"></span> · '+E(cloud.name.slice(0,12))+'</button>':'<div class="avatar">JG</div>'}</div>`
 let n=page===5||!page?1:page
-view.innerHTML=`<div class="row title"><div><h1>${page?names[page]:'Overview'}</h1><p>${["Track your catalog and listing performance.",'Organize listing drafts by category and marketplace.','Compare observed prices and attributes with your own catalog.','Record keyword rankings and search demand.','Prepare product image prompts and review results.','Check completeness and review marketplace requirements.','Manage follow-ups for your products.','Save filtered views and export fresh data.','Review marketplace order lines, returns and delivery value.','Count stock, reserve units and review replenishment needs.','Review profit, fees and settlement differences in INR.','Compare daily campaign results, ad spend and attributed sales.','Manage suppliers, track purchase orders and receive inventory.'][page]}</p></div><div class="flex wrap">${hosted?button(ic(14)+"AI assistant","cloud.openStudio()","studioBtn"):""}${page!==7?`<select aria-label="Marketplace" onchange="market=this.value;render()">${opt(markets,market,'All marketplaces')}</select>`:''}${page===2||page===8?button('Import CSV',page===2?"importDialog('offers')":'importDialog()',page===8?'primary':''):''}${page===12?button(ic(9,17)+'New purchase order','purchaseDialog()','primary'):page===11?button(ic(9,17)+'Add campaign day','adDialog()','primary'):page===10?button('Export financial report','exportFinance()','primary'):page===9?button(ic(9,17)+'Add product','edit(1)','primary'):page===8?'':button(ic(9,17)+(page===4||page===7?'New ':'Add ')+types[n],'edit('+n+')','primary')}</div></div>`+(page===12?purchaseView():page===11?adsView():page===10?financeView():page===9?inventoryView():page===8?ordersView():page?workspace():stockAlert()+overview())+`<p style="font-size:13px;margin:20px 0">${d.demo?'Includes sample data · ':''}${hosted?'Private cloud workspace':'Saved in this browser'} · <a href="#" onclick="backup();return false">Backup & settings</a></p>`
+view.innerHTML=`<div class="row title"><div><h1>${page?names[page]:'Overview'}</h1><p>${["Track your catalog and listing performance.",'Organize listing drafts by category and marketplace.','Compare observed prices and attributes with your own catalog.','Record keyword rankings and search demand.','Prepare product image prompts and review results.','Check completeness and review marketplace requirements.','Manage follow-ups for your products.','Save filtered views and export fresh data.','Review marketplace order lines, returns and delivery value.','Count stock, reserve units and review replenishment needs.','Review profit, fees and settlement differences in INR.','Compare daily campaign results, ad spend and attributed sales.','Manage suppliers, track purchase orders and receive inventory.','Plan demand and review stock risks before ordering.'][page]}</p></div><div class="flex wrap">${hosted?button(ic(14)+"AI assistant","cloud.openStudio()","studioBtn"):""}${page!==7?`<select aria-label="Marketplace" onchange="market=this.value;render()">${opt(markets,market,'All marketplaces')}</select>`:''}${page===2||page===8?button('Import CSV',page===2?"importDialog('offers')":'importDialog()',page===8?'primary':''):''}${page===13?button('Export forecast','exportForecast()','primary'):page===12?button(ic(9,17)+'New purchase order','purchaseDialog()','primary'):page===11?button(ic(9,17)+'Add campaign day','adDialog()','primary'):page===10?button('Export financial report','exportFinance()','primary'):page===9?button(ic(9,17)+'Add product','edit(1)','primary'):page===8?'':button(ic(9,17)+(page===4||page===7?'New ':'Add ')+types[n],'edit('+n+')','primary')}</div></div>`+(page===13?forecastView():page===12?purchaseView():page===11?adsView():page===10?financeView():page===9?inventoryView():page===8?ordersView():page?workspace():stockAlert()+overview())+`<p style="font-size:13px;margin:20px 0">${d.demo?'Includes sample data · ':''}${hosted?'Private cloud workspace':'Saved in this browser'} · <a href="#" onclick="backup();return false">Backup & settings</a></p>`
 }
 function series(){if(!d.history.length||d.history.at(-1).day!==today())snapshot();return d.history.filter(x=>(Date.parse(today())-Date.parse(x.day))/86400000<range).map(x=>[x.day,avg(x.rows.filter(scope))])}
 function plot(a,c,id,small=false){
@@ -329,6 +329,154 @@ function adRows(){
     lower(r.Campaign+' '+r['Campaign ID']).includes(lower(q))&&(!filter||(filter==='Over budget'?r.Budget!==''&&finance.paise(r.Spend)>finance.paise(r.Budget):finance.paise(r.Spend)>0n&&finance.paise(r.Sales)===0n)))
     .sort((a,b)=>b.Date.localeCompare(a.Date))
 }
+let forecastDays=14
+function salesPlan(days=14,asOf=today()){
+  const date=n=>new Date(Date.parse(asOf)+n*86400000).toISOString().slice(0,10)
+  const start=date(-28),prior=date(-56),end=date(days-1)
+  const balances=stockBalances(d[1],d.stock)
+  const rows=d[1].map((p,index)=>({p,index,stock:balances.get(p.id),units:0,previous:0,value:0n,dates:new Set(),arrivals:[],excluded:0}))
+  const ids=new Map(rows.map(x=>[x.p.id,x]))
+  const keys=new Map()
+  for(const x of rows){
+    const k=productKey(x.p.Marketplace,x.p.SKU)
+    keys.set(k,keys.has(k)||!lower(x.p.SKU)?null:x)
+  }
+  const unmatched=[]
+  for(const o of d.orders||[]){
+    if(o.Status!=='Delivered'||o.Date>=asOf||o.Date<prior)continue
+    const x=keys.get(productKey(o.Marketplace,o.SKU))
+    if(!x){if(o.Date>=start)unmatched.push(o);continue}
+    if(o.Date<start){x.previous+=Number(o.Quantity);continue}
+    x.units+=Number(o.Quantity)
+    x.dates.add(o.Date)
+    x.value+=finance.paise(o['Unit price'])*BigInt(o.Quantity)
+  }
+  for(const order of purchasing.read(d))if(order.open){
+    for(const l of order.lines){
+      const x=ids.get(l.product),units=l.units-l.received,due=order.po.due
+      if(!units)continue
+      if(!due||due<asOf||due>end)x.excluded+=units
+      else x.arrivals.push({due,units})
+    }
+  }
+  for(const x of rows){
+    const s=x.stock
+    x.incoming=x.arrivals.reduce((n,a)=>n+a.units,0)
+    x.counted=s.status!=='Not counted'
+    x.ready=x.dates.size>=3&&[...x.dates].some(v=>v<=date(-14))
+    x.trend=x.previous?((x.units-x.previous)/x.previous*100).toFixed(1)+'%':'—'
+    x.action='More history'
+    if(!x.ready)continue
+    x.demand=Math.ceil(x.units*days/28)
+    x.revenue=(x.value*BigInt(days)+14n)/28n
+    if(!x.counted){x.action='Count stock';continue}
+    let available=s.available
+    for(const arrival of x.arrivals.sort((a,b)=>a.due.localeCompare(b.due))){
+      const elapsed=(Date.parse(arrival.due)-Date.parse(asOf))/86400000
+      if(available<Math.ceil(x.units*elapsed/28))x.gap=true
+      available+=arrival.units
+    }
+    x.need=Math.max(0,x.demand+s.minimum-available)
+    x.cover=Math.floor(s.available*28/x.units)
+    x.action=x.need?'Reorder':x.gap?'Check delivery':'Covered'
+  }
+  return {rows,start,end,unmatched}
+}
+function forecastRows(plan){
+  return plan.rows.filter(x=>(!market||x.p.Marketplace===market)&&(!filter||x.action===filter)&&lower(x.p.Product+' '+x.p.SKU).includes(lower(q)))
+}
+function forecastView(){
+  return `<article class="pad" style="margin-top:18px"><div class="flex wrap">
+  <input aria-label="Search forecasts" placeholder="Product or SKU" value="${E(q)}" oninput="q=this.value;document.getElementById('forecastResults').innerHTML=forecastResults()">
+  <label>Forecast horizon<select id="forecastPeriod" onchange="forecastDays=Number(this.value);render()">${[7,14,30].map(n=>'<option value="'+n+'" '+(n===forecastDays?'selected':'')+'>'+n+' days</option>').join('')}</select></label>
+  <label>Action<select onchange="filter=this.value;render()">${opt(['Reorder','Check delivery','Count stock','Covered','More history'],filter,'All actions')}</select></label>
+  ${button('Clear filters',"market='';go(13)",'link')}
+  </div><div class="flex wrap" style="margin-top:12px">${button('Create review tasks','reviewForecasts()')}${button('Automation settings','forecastSettings()')}</div>
+  <p>Daily review tasks · ${d.forecastAuto===true?'On · 14 days across all marketplaces, on workspace open':'Off'}</p></article>
+  <div id="forecastResults">${forecastResults()}</div>`
+}
+function forecastResults(){
+  const plan=salesPlan(forecastDays),rows=forecastRows(plan),ready=rows.filter(x=>x.ready)
+  const unmatched=plan.unmatched.filter(o=>!market||market===o.Marketplace).length
+  const cards=[['Forecast coverage',ready.length+' / '+rows.length],['Projected units',ready.length?ready.reduce((n,x)=>n+x.demand,0):'—'],['Projected gross sales',ready.length?reportMoney(ready.reduce((n,x)=>n+x.revenue,0n)):'—'],['Suggested reorder units',ready.some(x=>x.counted)?ready.reduce((n,x)=>n+(x.need||0),0):'—']]
+  return '<div class="grid">'+cards.map(([k,v])=>'<article class="pad"><small>'+k+'</small><h2 style="overflow-wrap:anywhere">'+v+'</h2></article>').join('')+'</div>'+
+    '<p>Projection through '+plan.end+' · Based on delivered order dates from '+plan.start+' through yesterday (IST). Verify that the full period was imported.</p>'+
+    (unmatched?'<div class="note">'+unmatched+' delivered lines in the selected marketplace scope have missing or ambiguous catalog matches.</div>':'')+
+    '<details><summary>How forecasts and reorders work</summary><p>At least three selling days are required, including one at least 14 days ago. Missing days count as zero. Returns, cancellations and open orders are excluded. Trend compares units with the previous 28 days.</p><p>Units use the 28-day daily average rounded up over the horizon. Gross sales use the average daily delivered value before fees. Reorder units cover forecast demand plus the stock threshold less available and scheduled incoming units. Overdue, undated and later deliveries are excluded. Check delivery means stock could run out before a scheduled arrival.</p><p>These estimates assume steady demand. Delayed deliveries, stockouts, seasonality and incomplete imports can distort them. Review before ordering.</p></details>'+
+    (rows.length?'<article class="scroll" style="margin-top:16px"><table><thead><tr><th>Listing</th><th>Action</th><th>28-day units</th><th>Trend</th><th>Forecast units</th><th>Gross sales</th><th>Available</th><th>Incoming</th><th>Reorder units</th></tr></thead><tbody>'+
+    rows.map(x=>'<tr><td><b>'+E(x.p.Product)+'</b><small>'+E(x.p.Marketplace+' · '+x.p.SKU)+'</small></td><td><b>'+x.action+'</b>'+(x.gap&&x.need?'<small>Check arrival timing</small>':'')+'<div class="flex">'+(hosted?button('AI review','forecastAI('+x.index+')','link'):'')+(x.need&&d.suppliers?.length?button('Draft PO','purchaseDialog('+x.index+','+x.need+')'):'')+'</div></td><td>'+x.units+'<small>'+x.dates.size+' selling days</small></td><td>'+x.trend+'</td><td>'+(x.demand??'—')+'</td><td>'+reportMoney(x.revenue)+'</td><td>'+(x.counted?x.stock.available:'—')+(x.cover!=null?'<small>'+x.cover+' days of cover</small>':'')+'</td><td>'+x.incoming+(x.excluded?'<small>'+x.excluded+' excluded</small>':'')+'</td><td>'+(x.need??'—')+'</td></tr>').join('')+'</tbody></table></article>':'<article class="pad">No matching products. Add catalog listings and import orders to start forecasting.</article>')
+}
+function forecastTasks(rows,days,day=today()){
+  const pending=new Set(d[6].filter(t=>t.forecast&&t.Status!=='Done').map(t=>t['Product reference']))
+  return rows.filter(x=>['Reorder','Count stock','Check delivery'].includes(x.action)&&!pending.has(x.p.id)).map(x=>({
+    Task:'Review '+days+'-day forecast · '+x.action+(x.need?' · '+x.need+' units':''),
+    'Product reference':x.p.id,Due:day,Status:'To do',forecast:true
+  }))
+}
+function reviewForecasts(){
+  const tasks=forecastTasks(forecastRows(salesPlan(forecastDays)),forecastDays)
+  if(!tasks.length)return show('Review tasks','<p>No new actions for the filtered listings. Products with open forecast tasks are skipped.</p>')
+  show('Create review tasks','<p>Add '+tasks.length+' tasks due today for the filtered listings? No purchase orders will be placed.</p><button id="confirmForecastTasks" class="primary">Add tasks</button>')
+  document.getElementById('confirmForecastTasks').onclick=()=>{
+    if(!storeForecastTasks(tasks,false))return show('Unable to save','<p>Workspace too large. Narrow the filters.</p>')
+    modal.close()
+    save()
+  }
+}
+function storeForecastTasks(tasks,daily){
+  const next={...d,6:[...tasks,...d[6]]}
+  if(daily)next.forecastRun=today()
+  if(new Blob([JSON.stringify(next)]).size>3890000)return false
+  d[6]=next[6]
+  if(daily)d.forecastRun=next.forecastRun
+  return true
+}
+function runDailyForecast(){
+  if(d.forecastAuto!==true||d.forecastRun===today())return false
+  return storeForecastTasks(forecastTasks(salesPlan(14).rows,14),true)
+}
+function forecastSettings(){
+  show('Daily review tasks','<p>On the first workspace load each day (IST), check all listings using a 14-day forecast. Add tasks for reorders, counts and delivery risks. Skip products with an open forecast task. This runs when you open the app and never contacts suppliers or runs AI in the background.</p><p>Last run · '+E(d.forecastRun||'Never')+'</p><button id="toggleForecast" class="primary">'+(d.forecastAuto===true?'Disable daily tasks':'Enable daily tasks')+'</button>')
+  document.getElementById('toggleForecast').onclick=()=>{
+    d.forecastAuto=d.forecastAuto!==true
+    modal.close()
+    save()
+  }
+}
+async function forecastAI(index){
+  const x=salesPlan(forecastDays).rows[index]
+  const input=JSON.stringify({days:forecastDays,deliveredUnits28Days:x.units,priorUnits28Days:x.previous,sellingDays:x.dates.size,available:x.counted?x.stock.available:null,scheduled:x.incoming,excluded:x.excluded,projectedUnits:x.demand??null,suggestedUnits:x.need??null,timingRisk:!!x.gap,action:x.action})
+  show('AI forecast review','<p>'+E(x.p.Product)+' · '+E(x.action)+'</p><p>Private Ollama receives these summary figures only. Verify the advice before using it.</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+E(JSON.stringify(JSON.parse(input),null,2))+'</pre><button id="runForecastAI" class="primary">Generate review</button><div role="status" id="forecastAdvice"></div>')
+  const out=document.getElementById('forecastAdvice'),run=document.getElementById('runForecastAI')
+  run.onclick=async()=>{
+    run.disabled=true
+    out.textContent='Reviewing demand and stock…'
+    try{
+      await cloud.queue
+      if(cloud.failed)throw Error('Resolve unsaved changes first.')
+      const result=await cloud.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':cloud.revision},body:JSON.stringify({task:'forecast',input})})
+      if(!out.isConnected)return
+      out.innerHTML=Object.entries(result.draft).map(([k,v])=>'<h3>'+E(k)+'</h3><p>'+E(v)+'</p>').join('')
+      if(!d[6].some(t=>t.forecast&&t.Status!=='Done'&&t['Product reference']===x.p.id)){
+        const add=document.createElement('button')
+        add.textContent='Save AI follow-up'
+        add.onclick=()=>{
+          const task={Task:'Verify AI suggestion · '+String(result.draft.Action).slice(0,250),'Product reference':x.p.id,Due:today(),Status:'To do',forecast:true}
+          if(!storeForecastTasks([task],false)){out.textContent='Workspace too large.';return}
+          modal.close()
+          save()
+        }
+        out.append(add)
+      }
+    }catch(e){out.textContent=e.message}
+    finally{run.disabled=false}
+  }
+}
+function exportForecast(){
+  const rows=forecastRows(salesPlan(forecastDays)).map(x=>[x.p.Marketplace,x.p.SKU,x.p.Product,today(),forecastDays,x.units,x.previous,x.dates.size,x.demand,finance.decimal(x.revenue),x.counted?x.stock.available:'',x.incoming,x.excluded,x.need,x.action,x.gap?'Yes':''])
+  download('COMVAYU-forecast.csv',makeCSV([['Marketplace','SKU','Product','As of','Days','Delivered units','Prior units','Selling days','Forecast units','Gross sales INR','Available','Scheduled','Excluded','Reorder units','Action','Timing risk'],...rows]))
+}
+
 let supplierFilter=''
 function purchaseSave(change,form){
   const next={...d,...change}
@@ -355,7 +503,7 @@ function supplierDialog(index=-1){
     purchaseSave({suppliers},f)
   }
 }
-function purchaseDialog(productIndex=-1){
+function purchaseDialog(productIndex=-1,suggested=0){
   if(!d.suppliers?.length)return show('Add a supplier first','<p>Create a supplier, then select New purchase order.</p>'+button('Create supplier','supplierDialog()'))
   if(!d[1].some(p=>!market||p.Marketplace===market))return show('Add a product first','<p>Choose All marketplaces or add a product for this marketplace.</p>'+button('Add product','edit(1)'))
   show('New purchase order','<p>Record an order locally. No message or payment will be sent. Check all lines before saving.</p><form id="purchaseForm"><label>Supplier<select name="supplier">'+supplierOptions(supplierFilter)+'</select></label><label>PO number<input name="number" required maxlength="48"></label><div class="flex wrap"><label>Order date<input type="date" name="date" required value="'+today()+'"></label><label>Expected date<input type="date" name="due"></label></div><div id="poLines"></div><button type="button" id="addLine">Add another product</button><p id="poValue"></p><p role="status"></p><button class="primary" type="submit">Save purchase order</button></form>')
@@ -375,6 +523,7 @@ function purchaseDialog(productIndex=-1){
     row.querySelector('select').onchange=e=>{row.querySelector('[name=price]').value=d[1].find(p=>p.id===e.target.value)?.Cost||'';update()}
     if(!container.children.length&&productIndex>=0){
       row.querySelector('select').value=d[1][productIndex].id
+      if(suggested)row.querySelector('[name=units]').value=suggested
       row.querySelector('[name=price]').value=d[1][productIndex].Cost||''
     }
     container.append(row)
@@ -788,6 +937,6 @@ function backup(){if(hosted)return cloud.account();show('Workspace settings','<p
 function clearData(){if(confirm('Clear ALL records and history, including your edits?')){d={1:[],2:[],3:[],4:[],6:[],7:[],history:[]};market=cat='';go(0);save()}}
 if(hosted){
  view.textContent='Loading your workspace…'
- cloud.start().then(data=>{d=data;render()}).catch(e=>{view.textContent='Unable to open workspace. '+e.message+' Reload to try again.'})
-}else render()
+ cloud.start().then(data=>{d=data;if(runDailyForecast())save();else render()}).catch(e=>{view.textContent='Unable to open workspace. '+e.message+' Reload to try again.'})
+}else if(runDailyForecast())save();else render()
 </script></body></html>

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict')
 const {generate,assist}=require('./ai.cjs')
 process.env.OLLAMA_URL='http://ollama.invalid:11434'
 test('all text tasks use only private Ollama and return selected fields',async()=>{
- for(const task of ['listing','keywords','photo','competitor','quality','growth']){
+ for(const task of ['listing','keywords','photo','competitor','quality','growth','forecast']){
    const {draft}=await generate(task,'Blue mug',async(url,opts)=>{
      assert.equal(String(url),'http://ollama.invalid:11434/api/chat')
      const body=JSON.parse(opts.body)
