@@ -129,3 +129,13 @@ Inventory shows outstanding quantities under Incoming. Set an opening count befo
 Saved orders are fixed. Cancel an unreceived order or close its remaining units after partial delivery. Both actions are permanent. A closed order retains all previous receipts. Overdue means an open balance past the expected date in India. Marketplace filters include entire matching orders. Export purchases downloads the filtered order lines with receipt references. Values exclude tax and shipping and do not feed directly into profit or payment reports. Names and SKU labels come from the current directory and catalog.
 
 Offline dashboards require purchases.js, campaigns.js, finance.js and inventory.js beside index.html.
+
+## Phase 9 forecasts and follow-up automation
+
+Open Forecasts to compare 7, 14 or 30 days of projected demand. Use complete order imports with matching marketplace and SKU. A listing needs three distinct selling days in the last 28 completed IST days, including a sale at least 14 days ago. Missing days count as zero. Only orders currently marked Delivered contribute, by order date. Today is excluded. The trend compares the two preceding 28-day windows. Forecasts assume steady demand and may understate sales after stockouts, delays or incomplete imports.
+
+Units are the average daily quantity times the horizon, rounded up per listing. Gross sales use delivered value times the same horizon divided by 28. The historical comparison holds out the last seven completed days and applies the same rule to the preceding 28 days. Mean absolute error measures the average size of the miss in units for eligible listings. This uses present order statuses and does not reconstruct historical status changes.
+
+Reorder suggestions add the low-stock threshold to forecast units and subtract available units and outstanding purchase quantities with expected dates from today through the end of the forecast. Arrivals are assumed available at the start of their due day. Undated, overdue and later deliveries are excluded. Draft PO pre-fills a proposed quantity when suppliers are configured. Verify availability, lead time and terms before saving.
+
+Create review tasks applies to filtered actionable rows. Automation settings can enable a 14-day review on the first workspace load each day across all marketplaces. This runs only on opening the workspace, skips listings with unfinished forecast tasks and creates no purchase orders. Existing tasks remain until you update them. Private Ollama reviews run only when requested and use summary figures without product names, order IDs or supplier contacts. Review any AI suggestion before saving it as a task.

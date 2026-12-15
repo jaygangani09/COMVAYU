@@ -333,8 +333,10 @@ let forecastDays=14
 function salesPlan(days=14,asOf=today()){
   const date=n=>new Date(Date.parse(asOf)+n*86400000).toISOString().slice(0,10)
   const start=date(-28),prior=date(-56),end=date(days-1)
+  const testStart=date(-35),testCutoff=date(-7),testMinimum=date(-21)
+  const sufficient=(set,minimum)=>set.size>=3&&[...set].some(v=>v<=minimum)
   const balances=stockBalances(d[1],d.stock)
-  const rows=d[1].map((p,index)=>({p,index,stock:balances.get(p.id),units:0,previous:0,value:0n,dates:new Set(),arrivals:[],excluded:0}))
+  const rows=d[1].map((p,index)=>({p,index,stock:balances.get(p.id),units:0,previous:0,value:0n,dates:new Set(),testDates:new Set(),testUnits:0,actual:0,arrivals:[],excluded:0}))
   const ids=new Map(rows.map(x=>[x.p.id,x]))
   const keys=new Map()
   for(const x of rows){
@@ -346,6 +348,11 @@ function salesPlan(days=14,asOf=today()){
     if(o.Status!=='Delivered'||o.Date>=asOf||o.Date<prior)continue
     const x=keys.get(productKey(o.Marketplace,o.SKU))
     if(!x){if(o.Date>=start)unmatched.push(o);continue}
+    if(o.Date>=testCutoff)x.actual+=Number(o.Quantity)
+    else if(o.Date>=testStart){
+      x.testUnits+=Number(o.Quantity)
+      x.testDates.add(o.Date)
+    }
     if(o.Date<start){x.previous+=Number(o.Quantity);continue}
     x.units+=Number(o.Quantity)
     x.dates.add(o.Date)
@@ -363,7 +370,11 @@ function salesPlan(days=14,asOf=today()){
     const s=x.stock
     x.incoming=x.arrivals.reduce((n,a)=>n+a.units,0)
     x.counted=s.status!=='Not counted'
-    x.ready=x.dates.size>=3&&[...x.dates].some(v=>v<=date(-14))
+    x.ready=sufficient(x.dates,date(-14))
+    if(sufficient(x.testDates,testMinimum)){
+      x.predicted=Math.ceil(x.testUnits*7/28)
+      x.error=Math.abs(x.actual-x.predicted)
+    }
     x.trend=x.previous?((x.units-x.previous)/x.previous*100).toFixed(1)+'%':'—'
     x.action='More history'
     if(!x.ready)continue
@@ -397,14 +408,17 @@ function forecastView(){
 }
 function forecastResults(){
   const plan=salesPlan(forecastDays),rows=forecastRows(plan),ready=rows.filter(x=>x.ready)
+  const tested=rows.filter(x=>x.error!=null)
+  const accuracy=tested.length?'Last 7 complete days · Mean absolute error '+(tested.reduce((n,x)=>n+x.error,0)/tested.length).toFixed(1)+' units per listing across '+tested.length+' tested listings.':'Last 7 complete days · Insufficient earlier sales for a historical comparison.'
   const unmatched=plan.unmatched.filter(o=>!market||market===o.Marketplace).length
   const cards=[['Forecast coverage',ready.length+' / '+rows.length],['Projected units',ready.length?ready.reduce((n,x)=>n+x.demand,0):'—'],['Projected gross sales',ready.length?reportMoney(ready.reduce((n,x)=>n+x.revenue,0n)):'—'],['Suggested reorder units',ready.some(x=>x.counted)?ready.reduce((n,x)=>n+(x.need||0),0):'—']]
   return '<div class="grid">'+cards.map(([k,v])=>'<article class="pad"><small>'+k+'</small><h2 style="overflow-wrap:anywhere">'+v+'</h2></article>').join('')+'</div>'+
     '<p>Projection through '+plan.end+' · Based on delivered order dates from '+plan.start+' through yesterday (IST). Verify that the full period was imported.</p>'+
     (unmatched?'<div class="note">'+unmatched+' delivered lines in the selected marketplace scope have missing or ambiguous catalog matches.</div>':'')+
-    '<details><summary>How forecasts and reorders work</summary><p>At least three selling days are required, including one at least 14 days ago. Missing days count as zero. Returns, cancellations and open orders are excluded. Trend compares units with the previous 28 days.</p><p>Units use the 28-day daily average rounded up over the horizon. Gross sales use the average daily delivered value before fees. Reorder units cover forecast demand plus the stock threshold less available and scheduled incoming units. Overdue, undated and later deliveries are excluded. Check delivery means stock could run out before a scheduled arrival.</p><p>These estimates assume steady demand. Delayed deliveries, stockouts, seasonality and incomplete imports can distort them. Review before ordering.</p></details>'+
-    (rows.length?'<article class="scroll" style="margin-top:16px"><table><thead><tr><th>Listing</th><th>Action</th><th>28-day units</th><th>Trend</th><th>Forecast units</th><th>Gross sales</th><th>Available</th><th>Incoming</th><th>Reorder units</th></tr></thead><tbody>'+
-    rows.map(x=>'<tr><td><b>'+E(x.p.Product)+'</b><small>'+E(x.p.Marketplace+' · '+x.p.SKU)+'</small></td><td><b>'+x.action+'</b>'+(x.gap&&x.need?'<small>Check arrival timing</small>':'')+'<div class="flex">'+(hosted?button('AI review','forecastAI('+x.index+')','link'):'')+(x.need&&d.suppliers?.length?button('Draft PO','purchaseDialog('+x.index+','+x.need+')'):'')+'</div></td><td>'+x.units+'<small>'+x.dates.size+' selling days</small></td><td>'+x.trend+'</td><td>'+(x.demand??'—')+'</td><td>'+reportMoney(x.revenue)+'</td><td>'+(x.counted?x.stock.available:'—')+(x.cover!=null?'<small>'+x.cover+' days of cover</small>':'')+'</td><td>'+x.incoming+(x.excluded?'<small>'+x.excluded+' excluded</small>':'')+'</td><td>'+(x.need??'—')+'</td></tr>').join('')+'</tbody></table></article>':'<article class="pad">No matching products. Add catalog listings and import orders to start forecasting.</article>')
+    '<div class="note">'+accuracy+'</div>'+
+    '<details><summary>How forecasts and reorders work</summary><p>At least three selling days are required, including one at least 14 days ago. Missing days count as zero. Returns, cancellations and open orders are excluded. Trend compares units with the previous 28 days.</p><p>Units use the 28-day daily average rounded up over the horizon. Gross sales use the average daily delivered value before fees. Reorder units cover forecast demand plus the stock threshold less available and scheduled incoming units. Overdue, undated and later deliveries are excluded. Check delivery means stock could run out before a scheduled arrival.</p><p>The historical check uses the 28 days before the last seven complete days to forecast that week. It compares projected units with currently recorded delivered units by order date. Recent deliveries may be incomplete. These estimates assume steady demand. Delayed deliveries, stockouts, seasonality and incomplete imports can distort them. Review before ordering.</p></details>'+
+    (rows.length?'<article class="scroll" style="margin-top:16px"><table><thead><tr><th>Listing</th><th>Action</th><th>28-day units</th><th>Trend</th><th>Forecast units</th><th>Gross sales</th><th>Available</th><th>Incoming</th><th>Reorder units</th><th>Last week<br>Forecast / actual</th></tr></thead><tbody>'+
+    rows.map(x=>'<tr><td><b>'+E(x.p.Product)+'</b><small>'+E(x.p.Marketplace+' · '+x.p.SKU)+'</small></td><td><b>'+x.action+'</b>'+(x.gap&&x.need?'<small>Check arrival timing</small>':'')+'<div class="flex">'+(hosted?button('AI review','forecastAI('+x.index+')','link'):'')+(x.need&&d.suppliers?.length?button('Draft PO','purchaseDialog('+x.index+','+x.need+')'):'')+'</div></td><td>'+x.units+'<small>'+x.dates.size+' selling days</small></td><td>'+x.trend+'</td><td>'+(x.demand??'—')+'</td><td>'+reportMoney(x.revenue)+'</td><td>'+(x.counted?x.stock.available:'—')+(x.cover!=null?'<small>'+x.cover+' days of cover</small>':'')+'</td><td>'+x.incoming+(x.excluded?'<small>'+x.excluded+' excluded</small>':'')+'</td><td>'+(x.need??'—')+'</td><td>'+(x.error==null?'—':x.predicted+' / '+x.actual)+'</td></tr>').join('')+'</tbody></table></article>':'<article class="pad">No matching products. Add catalog listings and import orders to start forecasting.</article>')
 }
 function forecastTasks(rows,days,day=today()){
   const pending=new Set(d[6].filter(t=>t.forecast&&t.Status!=='Done').map(t=>t['Product reference']))
@@ -445,7 +459,7 @@ function forecastSettings(){
 }
 async function forecastAI(index){
   const x=salesPlan(forecastDays).rows[index]
-  const input=JSON.stringify({days:forecastDays,deliveredUnits28Days:x.units,priorUnits28Days:x.previous,sellingDays:x.dates.size,available:x.counted?x.stock.available:null,scheduled:x.incoming,excluded:x.excluded,projectedUnits:x.demand??null,suggestedUnits:x.need??null,timingRisk:!!x.gap,action:x.action})
+  const input=JSON.stringify({days:forecastDays,deliveredUnits28Days:x.units,priorUnits28Days:x.previous,sellingDays:x.dates.size,available:x.counted?x.stock.available:null,scheduled:x.incoming,excluded:x.excluded,projectedUnits:x.demand??null,suggestedUnits:x.need??null,timingRisk:!!x.gap,previousWeekForecast:x.predicted??null,previousWeekActual:x.actual,action:x.action})
   show('AI forecast review','<p>'+E(x.p.Product)+' · '+E(x.action)+'</p><p>Private Ollama receives these summary figures only. Verify the advice before using it.</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+E(JSON.stringify(JSON.parse(input),null,2))+'</pre><button id="runForecastAI" class="primary">Generate review</button><div role="status" id="forecastAdvice"></div>')
   const out=document.getElementById('forecastAdvice'),run=document.getElementById('runForecastAI')
   run.onclick=async()=>{
@@ -473,8 +487,8 @@ async function forecastAI(index){
   }
 }
 function exportForecast(){
-  const rows=forecastRows(salesPlan(forecastDays)).map(x=>[x.p.Marketplace,x.p.SKU,x.p.Product,today(),forecastDays,x.units,x.previous,x.dates.size,x.demand,finance.decimal(x.revenue),x.counted?x.stock.available:'',x.incoming,x.excluded,x.need,x.action,x.gap?'Yes':''])
-  download('COMVAYU-forecast.csv',makeCSV([['Marketplace','SKU','Product','As of','Days','Delivered units','Prior units','Selling days','Forecast units','Gross sales INR','Available','Scheduled','Excluded','Reorder units','Action','Timing risk'],...rows]))
+  const rows=forecastRows(salesPlan(forecastDays)).map(x=>[x.p.Marketplace,x.p.SKU,x.p.Product,today(),forecastDays,x.units,x.previous,x.dates.size,x.demand,finance.decimal(x.revenue),x.counted?x.stock.available:'',x.incoming,x.excluded,x.need,x.action,x.gap?'Yes':'',x.predicted,x.actual,x.error])
+  download('COMVAYU-forecast.csv',makeCSV([['Marketplace','SKU','Product','As of','Days','Delivered units','Prior units','Selling days','Forecast units','Gross sales INR','Available','Scheduled','Excluded','Reorder units','Action','Timing risk','Last week projection','Last week actual','Absolute error'],...rows]))
 }
 
 let supplierFilter=''

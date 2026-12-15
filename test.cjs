@@ -192,3 +192,56 @@ d.stock=[]
 assert.equal(state().status,'Cancelled')
 `)
 console.log('Multi-line receipts, overdue orders, cancellations and stock protections passed')
+
+check({},`
+const asOf='2026-12-15',plan=()=>salesPlan(14,asOf),first=()=>plan().rows[0]
+d={1:[{id:'p',SKU:'A',Marketplace:'Amazon',Product:'Box'},{id:'q',SKU:'A',Marketplace:'Meesho',Product:'Bag'}],2:[],3:[],4:[],6:[],7:[],history:[]}
+const sale={Marketplace:'Amazon',SKU:'a',Status:'Delivered',Quantity:'10','Unit price':'25.50'}
+d.orders=['2026-11-17','2026-12-01','2026-12-14','2026-12-15','2026-11-16'].map(Date=>({...sale,Date}))
+d.orders.push({...sale,Date:'2026-12-04',Status:'Returned'},{...sale,Date:'2026-12-04',SKU:'unmatched'})
+assert.equal(plan().unmatched.length,1)
+assert.equal(first().units,30)
+assert.equal(first().previous,10)
+assert.equal(first().predicted,8)
+assert.equal(first().actual,10)
+assert.equal(first().error,2)
+d.orders[2].Quantity='100'
+assert.equal(first().predicted,8)
+assert.equal(first().error,92)
+d.orders[2].Quantity='10'
+assert.equal(first().demand,15)
+assert.equal(first().revenue,38250n)
+assert.equal(first().action,'Count stock')
+assert.equal(plan().rows[1].action,'More history')
+assert.equal(salesPlan(7,asOf).rows[0].demand,8)
+assert.equal(salesPlan(30,asOf).rows[0].demand,33)
+const movement={id:'1',type:'Count',product:'p',units:6,note:'',at:new Date().toISOString()}
+d.stock=[movement,{...movement,id:'2',type:'Reserve',units:2}]
+assert.equal(first().need,11)
+d.suppliers=[{id:'s',name:'Supply',contact:'',terms:''}]
+const po={supplier:'s',id:'po',number:'PO1',date:'2026-12-01',due:'2026-12-27',closed:false,lines:[{product:'p',units:12,price:'10'}]}
+d.purchases=[po]
+assert.equal(first().action,'Check delivery')
+po.due='2026-12-15'
+assert.equal(first().action,'Covered')
+d.stock.push({...movement,id:'3',purchase:'po',delivery:'D',type:'Receive',units:2})
+assert.equal(first().incoming,10)
+assert.equal(first().need,0)
+for(const due of ['','2026-12-14','2026-12-29']){
+ po.due=due
+ assert.equal(first().excluded,10)
+ assert.equal(first().need,9)
+}
+assert.equal(runDailyForecast(),false)
+d.forecastAuto=true
+assert.ok(storeForecastTasks(forecastTasks(plan().rows,14),true))
+assert.equal(runDailyForecast(),false)
+assert.equal(forecastTasks(plan().rows,14).length,0)
+assert.equal(d[6].length,1)
+d.orders=d.orders.slice(0,2)
+assert.equal(first().demand,undefined)
+market=''
+go(13)
+assert.ok(view.innerHTML.includes('Forecast coverage'))
+`)
+console.log('Forecast windows, sparse history, receipt timing and task deduplication passed')
