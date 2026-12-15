@@ -1,3 +1,4 @@
+const finance=require('./finance.js')
 const stockBalances=require('./inventory.js')
 const assert=require('node:assert/strict')
 const script=require('node:fs').readFileSync('index.html','utf8').split('<script>')[1].split('</script>')[0]

@@ -1,7 +1,7 @@
 name: Dashboard CI
 on:
   push:
-    branches: [main, phase-2, phase-3, photo-assistant, phase-4, phase-5]
+    branches: [main, phase-2, phase-3, photo-assistant, phase-4, phase-5, phase-6]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -50,5 +50,6 @@ jobs:
           path: |
             index.html
             inventory.js
+            finance.js
           if-no-files-found: error
           retention-days: 7
