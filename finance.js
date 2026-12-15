@@ -45,6 +45,6 @@ const finance=(()=>{
     })
   }
   function sum(rows,k){return rows.reduce((n,x)=>n+(x[k]??0n),0n)}
-  return {key,version,decimal,validate,report,sum}
+  return {key,version,paise,decimal,validate,report,sum}
 })()
 if(typeof module!=='undefined')module.exports=finance

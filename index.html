@@ -19,7 +19,7 @@ const names=['Overview','Product catalog','Competitors','Keywords','Image studio
 const fields=[[],['Product','SKU','Marketplace','Category','Price','Material','Color','Size','Keyword','Title','Description','Image link','Policy review','Attributes','Cost','Fees'],['Seller','Product reference','Listing title','Price','Attributes','Keywords','Source URL','Observed'],['Keyword','Product reference','Competitor','Rank','Search volume','Observed'],['Shot','Product reference','Brief','Guidelines','Prompt','Image link','Status'],[],['Task','Product reference','Due','Status'],['Report','View','Marketplace','Category','Notes']]
 const types=['','product','competitor','keyword','request','','task','report']
 const hosted=typeof cloud!=='undefined'
-if(typeof stockBalances!=='function'){view.textContent='Inventory could not load. Reload the app or keep inventory.js beside index.html.';throw Error('Inventory unavailable')}
+if(typeof finance==='undefined'||typeof stockBalances!=='function'){view.textContent='Reload the app or keep finance.js and inventory.js beside index.html.';throw Error('Inventory unavailable')}
 if(typeof window!=='undefined'&&window.requireCloud&&!hosted){view.textContent='Connection interrupted. Reload to reconnect.';throw Error('Cloud unavailable')}
 let d=hosted?{1:[],2:[],3:[],4:[],6:[],7:[],history:[]}:JSON.parse(localStorage["comvayu.v2"]||'null'),page=0,market='',cat='',range=30,q='',filter='',report=null
 const products=['Floral Cotton Kurti','Matte Liquid Lipstick','Leather Tote Bag','Stainless Steel Bottle','Banarasi Silk Saree','Cotton Oversized Tee','Vitamin C Serum','Canvas Sneakers','Linen Shirt','Ceramic Coffee Mug','Running Shoes','Printed Dupatta']
@@ -207,8 +207,12 @@ function prepareImport(rows,kind,channel,mapping){
   }
   return {changes,errors,updates,unchanged,unmatched}
 }
-function makeCSV(rows){
-  return '\ufeff'+rows.map(r=>r.map(s=>'"'+String(s??'').replace(/^(\s*[=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n')
+function makeCSV(rows,numericColumns=[]){
+  return '\ufeff'+rows.map(r=>r.map((s,i)=>{
+    const value=String(s??'')
+    const safe=numericColumns.includes(i)&&/^-?\d+\.\d{2}$/.test(value)?value:value.replace(/^(\s*[=+@-])/,"'$1")
+    return '"'+safe.replaceAll('"','""')+'"'
+  }).join(',')).join('\r\n')
 }
 function importDialog(kind='orders'){
   show('Import marketplace CSV',`
@@ -356,7 +360,7 @@ function settlementDialog(index){
   const input=(name,label,value,type='text')=>'<label>'+label+'<input required name="'+name+'" type="'+type+'" maxlength="100" value="'+E(value)+'" '+(type==='number'?'step="0.01" '+(['cost','fees'].includes(name)?'min="0"':''):'')+'></label>'
   show(s?'Review settlement':'Record settlement','<p>'+E([r.Marketplace,r['Order ID'],r.SKU,r.Status].join(' · '))+' · '+r.Quantity+' units · Sales '+reportMoney(x.sales)+'</p>'+
     (x.status==='Review changes'?'<div class="note">Order changed. The values below are from the previous settlement. Check every amount before saving.</div>':'')+
-    '<p>Enter cumulative INR totals for this line only. Include refunds in net paid. For returns, enter only unrecovered product costs. Negative adjustments reduce the payout.</p><form id="settlementForm">'+
+    '<p>Enter cumulative INR totals for this line only. Combine split payments and refunds in net paid. Saving replaces prior totals for this line. For returns, enter only unrecovered product costs. Negative adjustments reduce the payout.</p><form id="settlementForm">'+
     input('ref','Payout reference',s?.ref||'')+input('date','Settlement date',s?.date||today(),'date')+
     input('cost','Product cost',s?.cost??finance.decimal(x.cost),'number')+input('fees','Total fees',s?.fees??finance.decimal(x.fees),'number')+
     input('adjustment','Adjustment',s?.adjustment??'0','number')+input('paid','Net paid',s?.paid??'','number')+
@@ -387,7 +391,7 @@ function exportFinance(){
   const cols=['Marketplace','Order ID','SKU','Date','Status','Quantity']
   const header=[...cols,'Reconciliation',...Object.values(financialFields),'Reference','Settlement date']
   const rows=financialRows().map(x=>[...cols.map(k=>x.r[k]),x.status,...Object.keys(financialFields).map(k=>x.eligible?finance.decimal(x[k]):''),x.saved?.ref,x.saved?.date])
-  download('COMVAYU-finances.csv',makeCSV([header,...rows]))
+  download('COMVAYU-finances.csv',makeCSV([header,...rows],Object.keys(financialFields).map((_,i)=>cols.length+1+i)))
 }
 
 function inventoryRows(search=q,state=filter){

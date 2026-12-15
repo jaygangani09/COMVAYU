@@ -101,3 +101,13 @@ Open Inventory and set an opening count per product listing. Enter the physical 
 - Count replaces the physical balance while retaining reservations. Set threshold only changes the alert level. Add a note to explain corrections.
 - Orders and imports never adjust balances automatically. Record each physical movement once. No marketplace inventory is published.
 - History uses IST in the dialog and UTC in CSV. Stock and history exports respect the current filters. Hosted workspaces preserve the saved journal and require corrections as new entries. Keep inventory.js beside index.html when opening the dashboard offline.
+
+## Phase 6 financial reports
+
+Open Finances after importing orders. Filter by marketplace, order date, reconciliation status, SKU, order ID or payout reference. Export financial report downloads the filtered lines as INR amounts. Keep both finance.js and inventory.js with index.html for offline use.
+
+- Delivered sales equal quantity times order unit price. Until a settlement is recorded, product cost and fees use current catalog values per unit. Missing inputs exclude the line from profit. Enter zero explicitly when applicable.
+- Pending and shipped orders are open. Cancelled, returned and RTO lines have zero sales. Record any remaining fees or unrecovered product cost to include these lines in profit.
+- Record settlement uses cumulative totals for one marketplace, order ID and SKU. For a payout covering multiple lines, allocate only each line's share. Combine partial payments and refunds. Use the latest settlement date and enter a reference. Saving replaces the prior totals for that line.
+- Expected payout equals sales minus fees plus signed adjustments. Profit equals expected payout minus product cost. Difference equals net paid minus expected payout. A negative difference means a shortfall. Payout differences are shown separately from profit.
+- When order details change, review the previous totals before including them again. Date filters use order dates, including for payout totals. Only costs and deductions entered here are covered. No bank transfers, tax calculations or automatic statement imports are performed.

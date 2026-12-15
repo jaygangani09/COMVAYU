@@ -83,3 +83,43 @@ assert.ok(view.innerHTML.includes('Update stock'))
 assert.ok(stockAlert().includes('Review inventory'))
 `)
 console.log('Stock movement, reservation, listing isolation and threshold tests passed')
+
+check({},`
+const line={Marketplace:'Meesho',SKU:'a','Order ID':'01',Status:'Delivered',Quantity:'3','Unit price':'10.10',Date:'2026-01-01'}
+d.orders=[line]
+d[1]=[{Marketplace:'Meesho',SKU:'A',Cost:'6.10',Fees:'0.05',id:'p',Product:'Cup'}]
+const read=()=>finance.report(d)[0]
+assert.equal(read().profit,1185n)
+assert.equal(reportMoney(-1n),'−₹0.01')
+assert.equal(finance.decimal(finance.sum([read(),read()],'sales')),'60.60')
+assert.equal(finance.decimal(finance.paise('99999999999999.99')),'99999999999999.99')
+delete d[1][0].Cost
+assert.equal(read().profit,null)
+assert.equal(read().status,'Missing inputs')
+const entry={key:finance.key(line),version:finance.version(line),date:'2026-01-14',ref:'S1',cost:'18.30',fees:'0.15',adjustment:'-0.25',paid:'29.90'}
+d.settlements=[entry]
+assert.ok(finance.validate(d.orders,d.settlements))
+assert.ok(!finance.validate(d.orders,[entry,entry]))
+for(const bad of [{date:'2026-02-30'},{fees:'-1'},{paid:'0.123'},{cost:'NaN'},{ref:' '}])assert.ok(!finance.validate(d.orders,[{...entry,...bad}]))
+assert.equal(read().status,'Matched')
+assert.equal(read().profit,1160n)
+entry.paid='30'
+assert.equal(read().difference,10n)
+line.Status='Returned'
+assert.equal(read().status,'Review changes')
+assert.equal(read().paid,null)
+Object.assign(entry,{version:finance.version(line),paid:'-2',fees:'2',cost:'0',adjustment:'0'})
+assert.equal(read().profit,-200n)
+assert.equal(read().status,'Matched')
+go(10)
+assert.ok(view.innerHTML.includes('Marketplace summary'))
+line.Status='Pending'
+assert.ok(!read().eligible)
+`)
+console.log('INR precision, missing cost, payout and return tests passed')
+check({},`
+const output=makeCSV([['-1.23','=SUM(A1)','-1.23']],[0])
+assert.ok(output.startsWith('\\ufeff"-1.23"'))
+assert.ok(output.includes("'=SUM(A1)"))
+assert.ok(output.includes("'-1.23"))
+`)
