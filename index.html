@@ -355,9 +355,9 @@ function supplierDialog(index=-1){
     purchaseSave({suppliers},f)
   }
 }
-function purchaseDialog(){
-  if(!d.suppliers?.length)return supplierDialog()
-  if(!d[1].length)return show('Add a product first','<p>Purchase orders use catalog listings.</p>'+button('Add product','edit(1)'))
+function purchaseDialog(productIndex=-1){
+  if(!d.suppliers?.length)return show('Add a supplier first','<p>Create a supplier, then select New purchase order.</p>'+button('Create supplier','supplierDialog()'))
+  if(!d[1].some(p=>!market||p.Marketplace===market))return show('Add a product first','<p>Choose All marketplaces or add a product for this marketplace.</p>'+button('Add product','edit(1)'))
   show('New purchase order','<p>Record an order locally. No message or payment will be sent. Check all lines before saving.</p><form id="purchaseForm"><label>Supplier<select name="supplier">'+supplierOptions(supplierFilter)+'</select></label><label>PO number<input name="number" required maxlength="48"></label><div class="flex wrap"><label>Order date<input type="date" name="date" required value="'+today()+'"></label><label>Expected date<input type="date" name="due"></label></div><div id="poLines"></div><button type="button" id="addLine">Add another product</button><p id="poValue"></p><p role="status"></p><button class="primary" type="submit">Save purchase order</button></form>')
   const f=document.getElementById('purchaseForm'),container=f.querySelector('#poLines')
   function lines(){
@@ -373,6 +373,10 @@ function purchaseDialog(){
     row.innerHTML='<label>Listing<select required><option value="">Choose listing</option>'+d[1].map(p=>'<option value="'+E(p.id)+'" '+(market&&p.Marketplace!==market?'disabled':'')+'>'+E([p.Product,p.SKU,p.Marketplace].join(' · '))+'</option>').join('')+'</select></label><div class="flex wrap"><label>Quantity<input name="units" type="number" min="1" max="9999999" step="1" required></label><label>Unit cost (INR)<input name="price" type="number" min="0" step="0.01" required></label><button type="button" class="link">Remove</button></div>'
     row.querySelector('button').onclick=()=>{if(container.children.length>1)row.remove();update()}
     row.querySelector('select').onchange=e=>{row.querySelector('[name=price]').value=d[1].find(p=>p.id===e.target.value)?.Cost||'';update()}
+    if(!container.children.length&&productIndex>=0){
+      row.querySelector('select').value=d[1][productIndex].id
+      row.querySelector('[name=price]').value=d[1][productIndex].Cost||''
+    }
     container.append(row)
     update()
   }
@@ -611,20 +615,24 @@ function inventoryView(){
     '<div class="flex wrap">'+button('Export stock','stockExport(false)')+button('Export history','stockExport(true)')+'</div></article><div id="inventoryResults">'+inventoryResults()+'</div>'
 }
 function inventoryResults(){
+  const incoming=new Map()
+  for(const order of purchasing.read(d))if(order.open){
+    for(const line of order.lines)incoming.set(line.product,(incoming.get(line.product)||0)+line.units-line.received)
+  }
   const items=inventoryRows()
   const total=k=>items.reduce((sum,x)=>sum+x[k],0)
   const stats=[['On hand',total('onHand')],['Reserved',total('reserved')],['Available',total('available')],['Need restocking',items.filter(x=>['Low stock','Out of stock'].includes(x.status)).length]]
   const cards='<div class="grid">'+stats.map(([k,v])=>'<article class="pad"><small>'+k+'</small><h2>'+v+'</h2></article>').join('')+'</div>'
-  const info='<p>Available = on hand − reserved. Counts are per listing. Imported orders never change stock automatically.</p>'
+  const info='<p>Available = on hand − reserved. Incoming purchase orders enter stock only when received. Sales imports never change stock automatically.</p>'
   if(!items.length)return cards+'<article class="pad"><h2>'+(d[1].length?'No matching inventory':'Start with a catalog product')+'</h2>'+ (d[1].length?button('Clear filters',"market='';go(9)"):'<p>Use Add product above, then set the opening count.</p>')+'</article>'
   const body=items.map(x=>{
     const {p,i,status}=x,started=status!=='Not counted'
     return '<tr><td><b>'+E(p.Product)+'</b><small>'+E(p.Marketplace)+' · '+E(p.SKU)+'</small></td>'+
       ['onHand','reserved','available','minimum'].map(k=>'<td>'+(started?x[k]:'—')+'</td>').join('')+
-      '<td><span class="pill" style="color:'+({'Out of stock':'#ae2446','Low stock':'#905400','In stock':'#067455'}[status]||'#535773')+'">'+status+'</span></td><td><div class="flex">'+
-      button(started?'Update stock':'Set opening count','stockDialog('+i+')')+(started?button('History','stockHistory('+i+')','link'):'')+'</div></td></tr>'
+      '<td>'+(incoming.get(p.id)||0)+'</td><td><span class="pill" style="color:'+({'Out of stock':'#ae2446','Low stock':'#905400','In stock':'#067455'}[status]||'#535773')+'">'+status+'</span></td><td><div class="flex">'+
+      (d.suppliers?.length?button('Reorder','purchaseDialog('+i+')','link'):'')+button(started?'Update stock':'Set opening count','stockDialog('+i+')')+(started?button('History','stockHistory('+i+')','link'):'')+'</div></td></tr>'
   }).join('')
-  return cards+info+'<article class="scroll" style="margin-top:16px"><table><thead><tr><th>Product / SKU</th><th>On hand</th><th>Reserved</th><th>Available</th><th>Threshold</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+body+'</tbody></table></article>'
+  return cards+info+'<article class="scroll" style="margin-top:16px"><table><thead><tr><th>Product / SKU</th><th>On hand</th><th>Reserved</th><th>Available</th><th>Threshold</th><th>Incoming</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+body+'</tbody></table></article>'
 }
 function stockDialog(i){
   const p=d[1][i],current=stockBalances(d[1],d.stock).get(p.id)

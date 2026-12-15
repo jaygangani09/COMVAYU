@@ -184,6 +184,12 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
     await field('Delivery reference').fill(ref)
     await click('Receive stock')
   }
+  await click('Inventory')
+  assert.equal(await p.locator('#inventoryResults tbody td').nth(5).textContent(),'6')
+  await click('Reorder')
+  assert.equal(await p.locator('#poLines select').inputValue(),saved.data[1][0].id)
+  await p.keyboard.press('Escape')
+  await click('Purchases')
   await receive('D1','2')
   await visible('Saved')
   await p.getByRole('cell',{name:'Partial',exact:true}).waitFor()

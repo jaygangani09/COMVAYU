@@ -161,3 +161,34 @@ filter='Spend without sales'
 assert.equal(adRows()[0].Date,'2026-01-02')
 `)
 console.log('Campaign reporting, CSV updates and budget tests passed')
+
+check({},`
+d[1]=[{id:'p1',Product:'Cup',SKU:'C1',Marketplace:'Meesho'},{id:'p2',Product:'Mug',SKU:'C2',Marketplace:'Amazon'}]
+d.suppliers=[{id:'s',name:'Test vendor',contact:'',terms:'30 days'}]
+const order={id:'a',number:'PO-1',supplier:'s',date:'2026-01-01',due:'2026-01-03',closed:false,lines:[{product:'p1',price:'10.50',units:4},{product:'p2',price:'20',units:2}]}
+d.purchases=[order]
+const first={purchase:'a',type:'Receive',units:2,product:'p1',delivery:'D1'}
+d.stock=[first,{...first,product:'p2'}]
+const state=()=>purchasing.read(d)[0]
+assert.equal(state().status,'Partial')
+assert.equal(state().received,4)
+assert.equal(state().lines[0].rate,1050n)
+assert.throws(()=>purchasing.read({...d,stock:[...d.stock,{...first,delivery:'d1'}]}))
+assert.throws(()=>purchasing.read({...d,stock:[...d.stock,{...first,delivery:'D2',units:3}]}))
+assert.throws(()=>purchasing.read({...d,purchases:[order,{...order,id:'b'}]}))
+assert.throws(()=>purchasing.read({...d,suppliers:[]}))
+assert.throws(()=>purchasing.read({...d,purchases:[{...order,due:'2025-01-01'}]}))
+market=''
+go(12,'Overdue')
+assert.ok(view.innerHTML.includes('₹21.00'))
+assert.ok(view.innerHTML.includes('₹61.00'))
+order.closed=true
+assert.equal(state().status,'Closed short')
+assert.ok(!state().open)
+assert.ok(!purchasing.preserved(d,{...d,stock:[...d.stock,{...first,delivery:'D2'}]}))
+assert.ok(!purchasing.preserved(d,{...d,purchases:[{...order,closed:false}]}))
+assert.equal(purchaseRows().length,0)
+d.stock=[]
+assert.equal(state().status,'Cancelled')
+`)
+console.log('Multi-line receipts, overdue orders, cancellations and stock protections passed')

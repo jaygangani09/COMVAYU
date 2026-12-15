@@ -119,3 +119,13 @@ Use Advertising → Add campaign day or Download template. Replace the sample ro
 The CSV columns are Marketplace, Campaign ID, Campaign, Date (YYYY-MM-DD), Impressions, Clicks, Orders, Spend, Sales and optional Budget. Orders and sales are attributed to ads. Use plain numbers without currency signs. Reimporting replaces matching daily results. Omitting the Budget column keeps previous budgets. A blank Budget cell clears the limit. Review the counts before confirming. Edit day allows corrections or removal from COMVAYU.
 
 Compare campaigns, marketplaces or dates. Bars show relative spend. Ratios use sums across filtered days. Missing denominators display a dash and export as blank. Spend above the daily budget and spend without sales are separate filters. Results do not modify order revenue or financial profit. No ad account connection, campaign publishing or budget changes are made. For offline use keep campaigns.js, finance.js and inventory.js beside index.html.
+
+## Phase 8 suppliers and purchasing
+
+Open Purchases → Add supplier. Enter a unique name and optional contact and payment terms. Create a purchase order with a unique number, an order date, an optional expected date, and one line per catalog listing. Inventory → Reorder preselects a listing. Unit cost defaults to the catalog cost and can be edited before saving. This only records a commitment. It does not contact suppliers, make payments or change catalog costs.
+
+Inventory shows outstanding quantities under Incoming. Set an opening count before receiving goods, using zero if the shelf is empty. In Purchases → View and receive, enter just the units delivered this time and a delivery reference. Each reference can occur once per order and product. Multiple products in one shipment can share it. Each receipt is a stock movement, so do not also add it manually. Correct physical stock errors using a new inventory count. That leaves the original receipt intact.
+
+Saved orders are fixed. Cancel an unreceived order or close its remaining units after partial delivery. Both actions are permanent. A closed order retains all previous receipts. Overdue means an open balance past the expected date in India. Marketplace filters include entire matching orders. Export purchases downloads the filtered order lines with receipt references. Values exclude tax and shipping and do not feed directly into profit or payment reports. Names and SKU labels come from the current directory and catalog.
+
+Offline dashboards require purchases.js, campaigns.js, finance.js and inventory.js beside index.html.
