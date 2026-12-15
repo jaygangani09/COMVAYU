@@ -10,16 +10,16 @@
 #studio [hidden]{display:none}#studio select{max-width:100%}#studio .primary{width:100%;margin-top:12px}
 #studio output{display:block;margin:12px 0;color:#5132c7}#studio textarea{min-height:110px}
 #studio .reply{min-height:225px}#studio .pick b{color:#5736d1}
-</style></head><body><aside id="side"></aside><main><header id="topbar"></header><section id="view"></section></main><dialog id="modal"></dialog><script src="finance.js"></script><script src="inventory.js"></script>
+</style></head><body><aside id="side"></aside><main><header id="topbar"></header><section id="view"></section></main><dialog id="modal"></dialog><script src="finance.js"></script><script src="campaigns.js"></script><script src="inventory.js"></script>
 <script>
 const paths=['M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z','M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7 5l9 5','M4 20V10h4v10z M10 20V4h4v16z M16 20V7h4v13z','M14 14a6 6 0 1 0-4-4l-8 8v4h4v-3h3v-3z M16 8h.1','M3 4h18v16H3z M3 17l6-6 5 5 3-3 4 4 M16 8h.1','M12 2l9 4v6q0 6-9 10-9-4-9-10V6z M8 12l3 3 5-6','M9 4H4v17h16V4h-5 M9 2h6v5H9z M8 13l3 3 5-6','M5 2h10l4 4v16H5z M9 11h6 M9 15h6 M9 7h2','M17 17l5 5 M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0','M12 5v14 M5 12h14','M9 6l6 6-6 6','M3 6h18 M3 12h18 M3 18h18','M6 6l12 12 M18 6L6 18','M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3','M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z M20 2v5 M17.5 4.5h5','M12 3L2 21h20z M12 10v4 M12 17v.2']
 const ic=(i,w=19)=>`<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.8"><path d="${paths[i]}"/></svg>`
 const E=s=>String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const names=['Overview','Product catalog','Competitors','Keywords','Image studio','Listing quality','Tasks','Reports','Orders','Inventory','Finances'],markets=['Meesho','Flipkart','Shopify','Amazon','Other'],colors=['#6946ed','#2875e9','#099875','#de8216','#e5576a'],today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})
+const names=['Overview','Product catalog','Competitors','Keywords','Image studio','Listing quality','Tasks','Reports','Orders','Inventory','Finances','Advertising'],markets=['Meesho','Flipkart','Shopify','Amazon','Other'],colors=['#6946ed','#2875e9','#099875','#de8216','#e5576a'],today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Kolkata'})
 const fields=[[],['Product','SKU','Marketplace','Category','Price','Material','Color','Size','Keyword','Title','Description','Image link','Policy review','Attributes','Cost','Fees'],['Seller','Product reference','Listing title','Price','Attributes','Keywords','Source URL','Observed'],['Keyword','Product reference','Competitor','Rank','Search volume','Observed'],['Shot','Product reference','Brief','Guidelines','Prompt','Image link','Status'],[],['Task','Product reference','Due','Status'],['Report','View','Marketplace','Category','Notes']]
 const types=['','product','competitor','keyword','request','','task','report']
 const hosted=typeof cloud!=='undefined'
-if(typeof finance==='undefined'||typeof stockBalances!=='function'){view.textContent='Reload the app or keep finance.js and inventory.js beside index.html.';throw Error('Inventory unavailable')}
+if(typeof campaigns==='undefined'||typeof finance==='undefined'||typeof stockBalances!=='function'){view.textContent='Reload the app or keep campaigns.js, finance.js and inventory.js beside index.html.';throw Error('Inventory unavailable')}
 if(typeof window!=='undefined'&&window.requireCloud&&!hosted){view.textContent='Connection interrupted. Reload to reconnect.';throw Error('Cloud unavailable')}
 let d=hosted?{1:[],2:[],3:[],4:[],6:[],7:[],history:[]}:JSON.parse(localStorage["comvayu.v2"]||'null'),page=0,market='',cat='',range=30,q='',filter='',report=null
 const products=['Floral Cotton Kurti','Matte Liquid Lipstick','Leather Tote Bag','Stainless Steel Bottle','Banarasi Silk Saree','Cotton Oversized Tee','Vitamin C Serum','Canvas Sneakers','Linen Shirt','Ceramic Coffee Mug','Running Shoes','Printed Dupatta']
@@ -63,10 +63,10 @@ const icon=(i,c)=>`<span class="icon" style="color:${c};background:${c}14">${ic(
 function go(n,f=''){page=n;q='';filter=f;report=null;modal.close();side.classList.remove('open');render();scrollTo(0,0)}
 const categories=()=>[...new Set(d[1].map(p=>p.Category).filter(Boolean))]
 function render(){if(hosted)queueMicrotask(()=>cloud.update());if(!page)cat='';
-side.innerHTML=`<div class="brand"><svg width="32" height="34" viewBox="0 0 32 34"><path fill="#6843ed" d="M1 9L16 1l15 8-15 8zM1 17l5-3 10 6 10-6 5 3-15 8zM1 25l5-3 10 6 10-6 5 3-15 8z"/></svg>COMVAYU</div>`+names.map((s,i)=>(i===0?'<small>WORKSPACE</small>':i===4?'<small>OPTIMIZATION</small>':i===6?'<small>MANAGEMENT</small>':'')+button(ic(i===10?2:i===9?6:i===8?1:i)+s,'go('+i+')',page===i?'active':'')).join('')+`<div class="bottom flex">${icon(13,colors[0])}<div>Draft mode<br><small style="padding:0;letter-spacing:0;font-weight:400">No store connected</small></div></div>`
+side.innerHTML=`<div class="brand"><svg width="32" height="34" viewBox="0 0 32 34"><path fill="#6843ed" d="M1 9L16 1l15 8-15 8zM1 17l5-3 10 6 10-6 5 3-15 8zM1 25l5-3 10 6 10-6 5 3-15 8z"/></svg>COMVAYU</div>`+names.map((s,i)=>(i===0?'<small>WORKSPACE</small>':i===4?'<small>OPTIMIZATION</small>':i===6?'<small>MANAGEMENT</small>':'')+button(ic(i===11?4:i===10?2:i===9?6:i===8?1:i)+s,'go('+i+')',page===i?'active':'')).join('')+`<div class="bottom flex">${icon(13,colors[0])}<div>Draft mode<br><small style="padding:0;letter-spacing:0;font-weight:400">No store connected</small></div></div>`
 topbar.innerHTML=`<div class="flex">${button(ic(11),"side.classList.toggle('open')",'mobile')}<span class="crumb muted">Workspace &nbsp; ${ic(10,14)}</span> ${names[page]}</div><div class="flex">${button(ic(8,17)+'<em style="font-style:normal">Search workspace</em><span>⌘ K</span>','searchAll()','search')}${d.demo?'<span class="pill">Sample data</span>':''}${hosted?'<button onclick="cloud.account()" aria-label="Account and sign out"><span id="sync"></span> · '+E(cloud.name.slice(0,12))+'</button>':'<div class="avatar">JG</div>'}</div>`
 let n=page===5||!page?1:page
-view.innerHTML=`<div class="row title"><div><h1>${page?names[page]:'Overview'}</h1><p>${["Track your catalog and listing performance.",'Organize listing drafts by category and marketplace.','Compare observed prices and attributes with your own catalog.','Record keyword rankings and search demand.','Prepare product image prompts and review results.','Check completeness and review marketplace requirements.','Manage follow-ups for your products.','Save filtered views and export fresh data.','Review marketplace order lines, returns and delivery value.','Count stock, reserve units and review replenishment needs.','Review profit, fees and settlement differences in INR.'][page]}</p></div><div class="flex wrap">${hosted?button(ic(14)+"AI assistant","cloud.openStudio()","studioBtn"):""}${page!==7?`<select aria-label="Marketplace" onchange="market=this.value;render()">${opt(markets,market,'All marketplaces')}</select>`:''}${page===2||page===8?button('Import CSV',page===2?"importDialog('offers')":'importDialog()',page===8?'primary':''):''}${page===10?button('Export financial report','exportFinance()','primary'):page===9?button(ic(9,17)+'Add product','edit(1)','primary'):page===8?'':button(ic(9,17)+(page===4||page===7?'New ':'Add ')+types[n],'edit('+n+')','primary')}</div></div>`+(page===10?financeView():page===9?inventoryView():page===8?ordersView():page?workspace():stockAlert()+overview())+`<p style="font-size:13px;margin:20px 0">${d.demo?'Includes sample data · ':''}${hosted?'Private cloud workspace':'Saved in this browser'} · <a href="#" onclick="backup();return false">Backup & settings</a></p>`
+view.innerHTML=`<div class="row title"><div><h1>${page?names[page]:'Overview'}</h1><p>${["Track your catalog and listing performance.",'Organize listing drafts by category and marketplace.','Compare observed prices and attributes with your own catalog.','Record keyword rankings and search demand.','Prepare product image prompts and review results.','Check completeness and review marketplace requirements.','Manage follow-ups for your products.','Save filtered views and export fresh data.','Review marketplace order lines, returns and delivery value.','Count stock, reserve units and review replenishment needs.','Review profit, fees and settlement differences in INR.','Compare daily campaign results, ad spend and attributed sales.'][page]}</p></div><div class="flex wrap">${hosted?button(ic(14)+"AI assistant","cloud.openStudio()","studioBtn"):""}${page!==7?`<select aria-label="Marketplace" onchange="market=this.value;render()">${opt(markets,market,'All marketplaces')}</select>`:''}${page===2||page===8?button('Import CSV',page===2?"importDialog('offers')":'importDialog()',page===8?'primary':''):''}${page===11?button(ic(9,17)+'Add campaign day','adDialog()','primary'):page===10?button('Export financial report','exportFinance()','primary'):page===9?button(ic(9,17)+'Add product','edit(1)','primary'):page===8?'':button(ic(9,17)+(page===4||page===7?'New ':'Add ')+types[n],'edit('+n+')','primary')}</div></div>`+(page===11?adsView():page===10?financeView():page===9?inventoryView():page===8?ordersView():page?workspace():stockAlert()+overview())+`<p style="font-size:13px;margin:20px 0">${d.demo?'Includes sample data · ':''}${hosted?'Private cloud workspace':'Saved in this browser'} · <a href="#" onclick="backup();return false">Backup & settings</a></p>`
 }
 function series(){if(!d.history.length||d.history.at(-1).day!==today())snapshot();return d.history.filter(x=>(Date.parse(today())-Date.parse(x.day))/86400000<range).map(x=>[x.day,avg(x.rows.filter(scope))])}
 function plot(a,c,id,small=false){
@@ -323,6 +323,98 @@ const financeStates=['Estimated','Missing inputs','Check charges','Matched','Dif
 function financialRows(){
   return finance.report(d).filter(({r,status,saved})=>(!market||market===r.Marketplace)&&(!filter||filter===status)&&(!financeFrom||r.Date>=financeFrom)&&(!financeTo||r.Date<=financeTo)&&lower([r.SKU,r['Order ID'],saved?.ref].join(' ')).includes(lower(q)))
 }
+let adFrom='',adTo='',adGroup='Campaign'
+function adRows(){
+  return (d.ads||[]).filter(r=>(!market||market===r.Marketplace)&&(!adFrom||r.Date>=adFrom)&&(!adTo||r.Date<=adTo)&&
+    lower(r.Campaign+' '+r['Campaign ID']).includes(lower(q))&&(!filter||(filter==='Over budget'?r.Budget!==''&&finance.paise(r.Spend)>finance.paise(r.Budget):finance.paise(r.Spend)>0n&&finance.paise(r.Sales)===0n)))
+    .sort((a,b)=>b.Date.localeCompare(a.Date))
+}
+function adsView(){
+  return `<article class="pad" style="margin-top:18px"><div class="flex wrap">
+    <input aria-label="Search campaigns" placeholder="Campaign name or ID" value="${E(q)}" oninput="q=this.value;document.getElementById('adResults').innerHTML=adResults()">
+    <label>From<input type="date" value="${E(adFrom)}" onchange="adFrom=this.value;render()"></label>
+    <label>To<input type="date" value="${E(adTo)}" onchange="adTo=this.value;render()"></label>
+    <label>Show<select onchange="filter=this.value;render()">${opt(['Over budget','Spend without sales'],filter,'All campaign days')}</select></label>
+    <button class="link" onclick="adFrom=adTo=market='';go(11)">Clear</button></div>
+    <div class="flex wrap" style="margin-top:12px">${button('Import campaign CSV','adImport()')}${button('Download template','adTemplate()')}${button('Export results','adExport()')}</div></article>
+    <div id="adResults">${adResults()}</div>`
+}
+function adResults(){
+  const rows=adRows()
+  if(adFrom&&adTo&&adFrom>adTo)return '<p>Choose an end date on or after the start date.</p>'
+  if(!rows.length)return '<article class="pad" style="margin-top:16px"><h2>'+((d.ads||[]).length?'No matching campaign days':'Track your first campaign')+'</h2><p>Enter one day of results or import a daily report using the CSV template. Campaigns are for reporting only.</p></article>'
+  const all=campaigns.total(rows),metrics=campaigns.metrics(all)
+  const ratio=(v,suffix)=>v?v+suffix:'—'
+  const cards=[['Ad spend',reportMoney(all.Spend)],['Attributed sales',reportMoney(all.Sales)],['Return on ad spend',ratio(metrics.ROAS,'×')],['Ad cost of sales',ratio(metrics['ACoS %'],'%')]]
+  const groups=new Map()
+  for(const r of rows){
+    const k=adGroup==='Campaign'?JSON.stringify([r.Marketplace,r['Campaign ID']]):r[adGroup]
+    if(!groups.has(k))groups.set(k,[])
+    groups.get(k).push(r)
+  }
+  const summary=[...groups.values()].map(a=>({r:a[0],x:campaigns.total(a)}))
+  if(adGroup!=='Date')summary.sort((a,b)=>Number(b.x.Spend-a.x.Spend))
+  const max=summary.reduce((n,{x})=>x.Spend>n?x.Spend:n,0n)
+  const attention=rows.filter(r=>finance.paise(r.Spend)>0n&&finance.paise(r.Sales)===0n)
+  return '<div class="grid">'+cards.map(([label,v])=>'<article class="pad"><small>'+label+'</small><h2 style="overflow-wrap:anywhere">'+v+'</h2></article>').join('')+'</div>'+
+    '<p>Attributed sales are reported by the ad platform and kept separate from order revenue. A dash means the denominator is zero.</p>'+
+    '<div class="note">Over budget · '+all.over+' of '+all.budgetDays+' budgeted. Spend without sales · '+attention.length+(attention.length===1?' day':' days')+' ('+reportMoney(campaigns.total(attention).Spend)+')</div>'+
+    '<article class="pad" style="margin-top:16px"><div class="row wrap"><h2>Performance</h2><label>Group by<select id="adGroupBy" onchange="adGroup=this.value;render()">'+opt(['Campaign','Marketplace','Date'],adGroup)+'</select></label></div>'+
+    '<div class="scroll"><table><thead><tr>'+[adGroup,'Spend','Sales','Impressions','Clicks','Orders',...Object.keys(metrics)].map(k=>'<th>'+k+'</th>').join('')+'</tr></thead><tbody>'+
+    [...summary,{x:all}].map(({r,x})=>'<tr><td>'+(r?adGroup==='Campaign'?'<b>'+E(r.Campaign)+'</b><small>'+E(r.Marketplace+' · '+r['Campaign ID'])+'</small>':E(r[adGroup]):'<b>Total</b>')+'</td><td>'+reportMoney(x.Spend)+(max&&r?'<div style="background:#6946ed;height:4px;border-radius:4px;width:'+Number(x.Spend*100n/max)+'%"></div>':'')+'</td><td>'+reportMoney(x.Sales)+'</td>'+
+      [x.Impressions,x.Clicks,x.Orders,...Object.values(campaigns.metrics(x))].map(v=>'<td>'+(v===''?'—':v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div></article>'+
+    '<article class="pad" style="margin-top:16px"><h2>Daily records</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Campaign</th><th>Daily budget</th><th>Spend</th><th>Sales</th><th>Actions</th></tr></thead><tbody>'+
+    rows.map(r=>'<tr><td>'+E(r.Date)+'</td><td>'+E(r.Campaign)+'<small>'+E(r.Marketplace+' · '+r['Campaign ID'])+'</small></td><td>'+reportMoney(finance.paise(r.Budget))+(campaigns.total([r]).over?'<small style="color:#ae2446">Over budget</small>':'')+'</td><td>'+reportMoney(finance.paise(r.Spend))+'</td><td>'+reportMoney(finance.paise(r.Sales))+'</td><td>'+button('Edit day','adDialog('+d.ads.indexOf(r)+')')+'</td></tr>').join('')+'</tbody></table></div></article>'
+}
+function adSave(rows){
+  if(!campaigns.validate(rows))throw Error('Duplicate or invalid campaign day. Edit the existing record instead.')
+  if(new Blob([JSON.stringify({...d,ads:rows})]).size>3900000)throw Error('Workspace too large. Import fewer records.')
+  d.ads=rows
+  modal.close()
+  save()
+}
+function adDialog(index=-1){
+  const initial=index<0?{Marketplace:market||markets[0],Date:today()}:d.ads[index]
+  show(index<0?'Add campaign day':'Edit campaign day','<p>Use daily totals for one campaign. Enter attributed sales and spend in INR. Budget is optional.</p><form id="adForm">'+campaigns.fields.map((k,i)=>'<label>'+k+(i===0?'<select name="Marketplace">'+opt(markets,initial.Marketplace)+'</select>':'<input name="'+k+'" value="'+E(initial[k]??'')+'" '+(i===3?'type="date"':i>=4?'type="number" min="0" step="'+(i>=7?'0.01':'1')+'"':'maxlength="160"')+(i!==9?' required':'')+'>')+'</label>').join('')+'<p role="status"></p><button class="primary" type="submit">Save campaign day</button>'+(index>=0?'<button type="button" id="removeAd">Delete day</button>':'')+'</form>')
+  const form=document.getElementById('adForm')
+  form.onsubmit=e=>{
+    e.preventDefault()
+    try{
+      const row=Object.fromEntries([...new FormData(form)].map(([k,v])=>[k,v.trim()]))
+      campaigns.check(row)
+      const rows=[...(d.ads||[])]
+      rows[index<0?rows.length:index]=row
+      adSave(rows)
+    }catch(err){form.querySelector('[role=status]').textContent=err.message}
+  }
+  if(index>=0)form.querySelector('#removeAd').onclick=()=>{if(confirm('Delete this campaign day from COMVAYU?'))adSave(d.ads.filter((_,i)=>i!==index))}
+}
+function adTemplate(){
+  download('COMVAYU-campaign-template.csv',makeCSV([campaigns.fields,[market||'Amazon','DEMO-1','Replace this example',today(),1000,50,3,'100','450','150']]))
+}
+function adExport(){
+  const cols=campaigns.fields
+  download('COMVAYU-campaigns.csv',makeCSV([[...cols,...Object.keys(campaigns.metrics(campaigns.total([])))],...adRows().map(r=>[...cols.map(k=>r[k]),...Object.values(campaigns.metrics(campaigns.total([r])))])]))
+}
+function adImport(){
+  show('Import campaign CSV','<p>Use the template headers and YYYY-MM-DD dates. One row per marketplace, campaign ID and day. Matching records will be replaced. Remove any example rows before importing.</p><input aria-label="Campaign file" type="file" accept=".csv" id="adFile"><p role="status"></p><button id="applyAds" class="primary" disabled>Import campaign days</button>')
+  const file=document.getElementById('adFile'),apply=document.getElementById('applyAds'),msg=modal.querySelector('[role=status]')
+  file.onchange=async()=>{
+    const f=file.files[0]
+    apply.disabled=true
+    msg.textContent=''
+    if(!f)return
+    try{
+      if(f.size>2097152)throw Error('File exceeds 2 MB.')
+      const batch=campaigns.prepare(d.ads||[],csvRows(await f.text()))
+      if(file.files[0]!==f)return
+      msg.textContent=batch.added+' new · '+batch.updated+' updated · '+batch.unchanged+' unchanged'
+      apply.disabled=!(batch.added+batch.updated)
+      apply.onclick=()=>{try{adSave(batch.rows)}catch(e){msg.textContent=e.message}}
+    }catch(e){if(file.files[0]===f)msg.textContent=e.message}
+  }
+}
+
 function financeView(){
   return `<article class="row wrap pad" style="margin-top:18px"><div class="flex wrap">
     <input placeholder="Order, SKU or payout reference" aria-label="Search finances" value="${E(q)}" oninput="q=this.value;document.getElementById('financialResults').innerHTML=financeResults()">

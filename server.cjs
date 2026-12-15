@@ -1,4 +1,5 @@
 const http = require('node:http')
+const campaigns=require('./campaigns.js')
 const finance=require('./finance.js')
 const stockBalances=require('./inventory.js')
 const ai=require('./ai.cjs')
@@ -31,6 +32,7 @@ function valid(data) {
       seen.add(key)
     }
   }
+  if(!campaigns.validate(data.ads))return false
   if(!finance.validate(data.orders||[],data.settlements))return false
   const ids=new Set(data[1].map(p=>p.id))
   return ids.size===data[1].length && data[1].every(p=>typeof p.id==='string' && /^[\w-]{1,80}$/.test(p.id)
@@ -161,6 +163,7 @@ async function createApp(folder,invite,secure=true){
   const session=digest=>'cv:session:'+digest.toString('hex')
 
   const read=f=>fs.readFileSync(path.join(__dirname,f),'utf8')
+  const campaignsScript=read('campaigns.js')
   const financeScript=read('finance.js')
   const inventory=read('inventory.js')
   const dashboard=read('index.html').replace('<script>','<script>window.requireCloud=true</script><script src="/cloud.js"></script><script>')
@@ -242,6 +245,7 @@ async function createApp(folder,invite,secure=true){
         check(req.headers['if-match']===user.revision,409,'Reload the current account before generating.')
         return send(await ai.assist(redis,user,await body(req,1600000),check))
       }
+      if(route==='GET /campaigns.js')return send(campaignsScript,'text/javascript; charset=utf-8')
       if(route==='GET /finance.js')return send(financeScript,'text/javascript; charset=utf-8')
       if(route==='GET /inventory.js')return send(inventory,'text/javascript; charset=utf-8')
       if(route==='GET /cloud.js')return send(client,'text/javascript; charset=utf-8')
