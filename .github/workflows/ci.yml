@@ -1,7 +1,7 @@
 name: Dashboard CI
 on:
   push:
-    branches: [main, phase-2, phase-3, photo-assistant, phase-4, phase-5, phase-6, phase-7, phase-8, phase-9, phase-10, phase-11]
+    branches: [main, phase-2, phase-3, photo-assistant, phase-4, phase-5, phase-6, phase-7, phase-8, phase-9, phase-10, phase-11, fix-admin-login]
   pull_request:
   workflow_dispatch:
   workflow_call:

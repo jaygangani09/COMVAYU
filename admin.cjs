@@ -2,10 +2,32 @@ const {timingSafeEqual}=require('node:crypto')
 module.exports=async function administration({sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder}){
   await sql('ALTER TABLE cv_users ADD COLUMN IF NOT EXISTS access_policy jsonb')
   const reserved=(process.env.COMVAYU_ADMIN_USER||'').trim().toLowerCase()
-  const root=reserved&&(await one('SELECT id FROM cv_users WHERE name=$1',reserved))?.id
-  console.log('COMVAYU administrator '+(root?'linked to existing account':'disabled - no matching configured account'))
+  // This internal name cannot pass seller registration or seller login validation.
+  const internal='!platform-admin'
+  const password=process.env.COMVAYU_ADMIN_PASSWORD
+  const dedicated=password!==undefined||!!await one('SELECT id FROM cv_users WHERE name=$1',internal)
+  let root,adminSalt,adminDigest
+  if(dedicated){
+    if(!/^[a-z0-9._-]{3,48}$/.test(reserved)){
+      console.warn('COMVAYU administrator disabled - check configured username format')
+    }else if(!password||password.length<12||password.length>256||!password.trim()){
+      console.warn('COMVAYU administrator disabled - password must contain 12 to 256 characters')
+    }else{
+      // Use a fresh in-memory verifier. The database contains no usable login secret.
+      adminSalt=token()
+      adminDigest=await secretDigest(password,adminSalt)
+      const record=await one(`INSERT INTO cv_users(name,salt,digest,revision)
+        VALUES($1,$2,$3,$4) ON CONFLICT(name) DO UPDATE
+        SET session_version=cv_users.session_version+1 RETURNING id`,internal,token(),Buffer.from(token()),token())
+      root=record.id
+      console.log('COMVAYU administrator enabled - dedicated credentials')
+    }
+  }else{
+    root=reserved&&(await one('SELECT id FROM cv_users WHERE name=$1',reserved))?.id
+    console.log('COMVAYU administrator '+(root?'linked to existing account':'disabled - no matching configured account'))
+  }
   const dashboard=read('admin.html')
-  const login=read('login.html').replace('Welcome back','Administrator sign-in').replace('Sign in to your private listing workspace.','Use your authorized COMVAYU account. Admin access expires after 30 minutes.').replace('id="toggle"','hidden id="toggle"').replace("'/api/login'","'/admin/login'").replace("location.replace('/')","location.replace('/admin')")
+  const login=read('login.html').replace('Welcome back','Administrator sign-in').replace('Sign in to your private listing workspace.',dedicated?'Use your administrator credentials. Admin access expires after 30 minutes.':'Use your authorized COMVAYU account. Admin access expires after 30 minutes.').replace('id="toggle"','hidden id="toggle"').replace("'/api/login'","'/admin/login'").replace("location.replace('/')","location.replace('/admin')")
   const loginHash=hash(login.split('<script>')[1].split('</script>')[0].replaceAll('\r\n','\n')).toString('base64')
   const defaults={registration:true,maintenance:false,polling:true,brand:'COMVAYU'}
   async function settings(){
@@ -15,7 +37,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
   }
   function profile(u){
     const p=u.access_policy||{}
-    return {id:u.id,name:u.name,role:u.id===root?'Super Admin':root&&p.auditor?'Auditor':'Seller',suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
+    return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.auditor?'Auditor':'Seller',suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
   }
   const invitation=code=>'cv:signup:'+hash(code).toString('hex')
   async function authorizeSignup(name,code,invite){
@@ -37,7 +59,12 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
       const limit='cv:admin-attempts:'+name
       const [attempts]=await redis.multi().incr(limit).expire(limit,600,'NX').exec()
       check(attempts<=6,429,'Too many attempts. Try again later.')
-      const row=await one('SELECT id,salt,digest,session_version,access_policy FROM cv_users WHERE name=$1',name)
+      const separate=dedicated&&name===reserved
+      const row=await one('SELECT id,salt,digest,session_version,access_policy FROM cv_users WHERE name=$1',separate?internal:name)
+      if(separate&&row&&root){
+        row.salt=adminSalt
+        row.digest=adminDigest
+      }
       const digest=await secretDigest(input.password,row?.salt||token())
       if(!row||!timingSafeEqual(digest,row.digest)||profile(row).role==='Seller'||profile(row).suspended){
         if(row)await audit(row.id,'Admin sign-in denied')
@@ -74,7 +101,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
       const db=await one('SELECT pg_database_size(current_database()) AS bytes')
       const writable=await require('node:fs/promises').access(folder,2).then(()=>true,()=>false)
       return send({me,settings:await settings(),backup:backupHealth,enabled,ai:ai.capabilities(),database:db.bytes,writable,redis:await redis.ping()==='PONG',
-        users:users.rows.map(u=>({...profile(u),lastLogin:u.last_login,lastActivity:u.last_activity,generations:u.generations||0,generatedImages:u.generated_images||0,bytes:Number(u.bytes)})),events:events.rows})
+        users:users.rows.map(u=>({...profile(u),lastLogin:u.last_login,lastActivity:u.last_activity,generations:u.generations||0,generatedImages:u.generated_images||0,bytes:Number(u.bytes)})),events:events.rows.map(e=>e.name===internal?{...e,name:reserved}:e)})
     }
     check(id===root,403,'Super Admin access required.')
     check(req.method==='POST',404,'Not found')

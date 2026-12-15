@@ -8,6 +8,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
   process.env.DATABASE_URL=process.env.TEST_DATABASE_URL
   process.env.REDIS_URL=process.env.TEST_REDIS_URL
   delete process.env.COMVAYU_ADMIN_USER
+  delete process.env.COMVAYU_ADMIN_PASSWORD
   const dir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'admin-ci-'))
   let server,url
   async function start(){
@@ -100,5 +101,33 @@ test('admin separation, account permissions, invitations, maintenance and browse
   for(const tab of ['Activity','System','Settings','Overview'])await click(tab)
   await click('Sign out')
   await page.getByText('Administrator sign-in').waitFor()
+  await stop()
+  const separate={name:'Vayu',password:'test-private-admin-password'}
+  process.env.COMVAYU_ADMIN_USER=separate.name
+  process.env.COMVAYU_ADMIN_PASSWORD=separate.password
+  await start()
+  await call('/api/login',401,'',separate)
+  await call('/admin/login',403,'',owner)
+  await call('/admin/login',403,'',{...separate,password})
+  await page.goto(url+'/admin')
+  await page.getByLabel('Username').fill('VAYU')
+  await page.getByLabel('Password',{exact:true}).fill(separate.password)
+  await click('Sign in')
+  await page.getByText('vayu · Super Admin').waitFor()
+  const separateCookie=cookie(await call('/admin/login',200,'',separate))
+  await call('/api/workspace',401,separateCookie)
+  await call('/api/login',200,'',owner)
+  await stop()
+  process.env.COMVAYU_ADMIN_USER=owner.name
+  process.env.COMVAYU_ADMIN_PASSWORD='rotated-test-secret-value'
+  await start()
+  await call('/admin/api/overview',401,separateCookie)
+  await call('/admin/login',403,'',owner)
+  await call('/admin/login',200,'',{name:owner.name,password:process.env.COMVAYU_ADMIN_PASSWORD})
+  await call('/api/login',200,'',owner)
+  await stop()
+  delete process.env.COMVAYU_ADMIN_PASSWORD
+  await start()
+  await call('/admin/login',403,'',owner)
   assert.deepEqual(errors,[])
 })
