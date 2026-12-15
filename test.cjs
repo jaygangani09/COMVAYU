@@ -1,3 +1,4 @@
+const purchasing=require('./purchases.js')
 const campaigns=require('./campaigns.js')
 const finance=require('./finance.js')
 const stockBalances=require('./inventory.js')

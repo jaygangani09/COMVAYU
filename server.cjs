@@ -1,4 +1,5 @@
 const http = require('node:http')
+const purchasing=require('./purchases.js')
 const campaigns=require('./campaigns.js')
 const finance=require('./finance.js')
 const stockBalances=require('./inventory.js')
@@ -32,6 +33,7 @@ function valid(data) {
       seen.add(key)
     }
   }
+  try{purchasing.read(data)}catch{return false}
   if(!campaigns.validate(data.ads))return false
   if(!finance.validate(data.orders||[],data.settlements))return false
   const ids=new Set(data[1].map(p=>p.id))
@@ -163,6 +165,7 @@ async function createApp(folder,invite,secure=true){
   const session=digest=>'cv:session:'+digest.toString('hex')
 
   const read=f=>fs.readFileSync(path.join(__dirname,f),'utf8')
+  const purchasesScript=read('purchases.js')
   const campaignsScript=read('campaigns.js')
   const financeScript=read('finance.js')
   const inventory=read('inventory.js')
@@ -245,6 +248,7 @@ async function createApp(folder,invite,secure=true){
         check(req.headers['if-match']===user.revision,409,'Reload the current account before generating.')
         return send(await ai.assist(redis,user,await body(req,1600000),check))
       }
+      if(route==='GET /purchases.js')return send(purchasesScript,'text/javascript; charset=utf-8')
       if(route==='GET /campaigns.js')return send(campaignsScript,'text/javascript; charset=utf-8')
       if(route==='GET /finance.js')return send(financeScript,'text/javascript; charset=utf-8')
       if(route==='GET /inventory.js')return send(inventory,'text/javascript; charset=utf-8')
@@ -253,7 +257,8 @@ async function createApp(folder,invite,secure=true){
       if(route==='PUT /api/workspace'){
         const payload=await body(req,4*MB)
         check(valid(payload?.data),400,'Invalid workspace or missing product reference.')
-        const previous=await one("SELECT workspace->'stock' AS stock FROM cv_users WHERE id=$1 AND revision=$2",user.id,String(payload.revision))
+        const previous=await one("SELECT workspace->'stock' AS stock,workspace->'purchases' AS purchases FROM cv_users WHERE id=$1 AND revision=$2",user.id,String(payload.revision))
+        if(previous)check(purchasing.preserved(previous,payload.data),409,'Purchase order history changed. Reload this workspace.')
         if(previous?.stock?.length){
           const next=payload.data.stock
           check(next&&next.length>=previous.stock.length&&require('node:util').isDeepStrictEqual(previous.stock,next.slice(0,previous.stock.length)),409,'Stock history changed. Reload and record a new movement.')

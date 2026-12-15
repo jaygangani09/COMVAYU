@@ -43,6 +43,9 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const data={1:[{id:'p1',Product:'Cotton',SKU:'1'}],2:[],3:[],4:[],6:[],7:[],history:[]}
  const opening={id:'m1',product:'p1',type:'Count',units:4,note:'',at:new Date().toISOString()}
  data.stock=[opening]
+ data.suppliers=[{id:'s1',name:'Supplier',contact:'',terms:''}]
+ data.purchases=[{id:'po1',number:'PO1',supplier:'s1',date:'2026-01-01',due:'',closed:false,lines:[{product:'p1',units:3,price:'10'}]}]
+ await call('/api/workspace',400,a,'PUT',{...state,data:{...data,stock:[opening,{...opening,id:'m3',type:'Receive',purchase:'po1',delivery:'R1'}]}})
  await call('/api/workspace',400,a,'PUT',{...state,data:{...data,ads:[{Clicks:'-1'}]}})
  await call('/api/workspace',400,a,'PUT',{...state,data:{...data,settlements:[{key:'missing'}]}})
  for(const bad of [{type:'Reserve',units:5},{type:'Release',units:1},{units:-1},{units:1.5},{product:'missing'},{type:'Unknown'},{id:'m1'}]){
@@ -57,6 +60,7 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await call('/api/workspace',200,a,'PUT',{...state,data})
  await call('/api/workspace',409,a,'PUT',{...state,data})
  const savedStock=await (await call('/api/workspace',200,a)).json()
+ await call('/api/workspace',409,a,'PUT',{revision:savedStock.revision,data:{...data,purchases:[]}})
  await call('/api/workspace',409,a,'PUT',{revision:savedStock.revision,data:{...data,stock:[]}})
  await call('/api/workspace',409,a,'PUT',{revision:savedStock.revision,data:{...data,stock:[{...opening,units:9}]}})
  const b=(await call('/api/signup',200,'','POST',{...login,name:'b'+Date.now()})).headers.get('set-cookie').split(';')[0]
