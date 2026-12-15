@@ -19,14 +19,15 @@ function table(head,body){
 function activity(limit){
   return '<article><h2>Recent activity</h2>'+table(['Account','Event','Time · IST'],state.events.slice(0,limit).map(e=>'<tr><td>'+escapeText(e.name)+'</td><td>'+escapeText(e.event)+'</td><td>'+when(e.occurred)+'</td></tr>').join(''))+'</article>'
 }
+function usersImageCount(){return state.users.reduce((n,u)=>n+u.generatedImages,0)}
 function system(){
-  return '<div class="pair"><article><h2>Infrastructure</h2>'+line('PostgreSQL',mb(state.database))+line('Redis',badge(state.redis?'Connected':'Unavailable',state.redis))+line('Image storage',badge(state.writable?'Writable':'Unavailable',state.writable))+line('Private images',mb(state.users.reduce((s,u)=>s+u.bytes,0)))+line('Application backup',badge(state.backup.state,state.backup.state==='Verified'))+line('Last verified · IST',when(state.backup.verified))+'</article><article><h2>Service configuration</h2>'+
+  return '<div class="pair"><article><h2>Infrastructure</h2>'+line('PostgreSQL',mb(state.database))+line('Redis',badge(state.redis?'Connected':'Unavailable',state.redis))+line('Image storage',badge(state.writable?'Writable':'Unavailable',state.writable))+line('Images generated · 30 days',usersImageCount())+line('Private images',mb(state.users.reduce((s,u)=>s+u.bytes,0)))+line('Application backup',badge(state.backup.state,state.backup.state==='Verified'))+line('Last verified · IST',when(state.backup.verified))+'</article><article><h2>Service configuration</h2>'+
     Object.entries({Ollama:state.ai.text,Cloudflare:state.ai.image,...state.enabled}).map(([k,v])=>line(k,badge(v?'Configured':'Not configured',v))).join('')+line('Marketplace imports',state.settings.polling?'Enabled':'Paused')+'<p>Configuration shows credential availability. Live provider requests are not issued here.</p></article></div>'
 }
 function listing(){
   const users=state.users.filter(u=>u.name.includes(search.toLowerCase().trim()))
   if(!users.length)return '<p>No matching users.</p>'
-  return table(['Account','Access','Status','Last login · IST','AI · 30 days','Images','Text / h · Images / day',''],users.map(u=>'<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+badge(u.suspended?'Suspended':'Enabled',!u.suspended)+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+mb(u.bytes)+'</td><td>'+u.text+' · '+u.images+'</td><td>'+(admin&&u.role!=='Super Admin'?'<button data-edit="'+u.id+'">Manage</button>':'')+'</td></tr>').join(''))
+  return table(['Account','Access','Status','Last login · IST','AI · 30 days','Image generations','Image storage','Text / h · Images / day',''],users.map(u=>'<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+badge(u.suspended?'Suspended':'Enabled',!u.suspended)+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+u.generatedImages+'</td><td>'+mb(u.bytes)+'</td><td>'+u.text+' · '+u.images+'</td><td>'+(admin&&u.role!=='Super Admin'?'<button data-edit="'+u.id+'">Manage</button>':'')+'</td></tr>').join(''))
 }
 function render(){
   el('nav').innerHTML=tabs.slice(0,admin?5:4).map((s,i)=>'<button data-tab="'+i+'" class="'+(i===page?'on':'')+'">'+s+'</button>').join('')
@@ -97,5 +98,6 @@ el('content').onclick=e=>{
 el('nav').onclick=e=>{if(e.target.dataset.tab!==undefined){page=Number(e.target.dataset.tab);render()}}
 el('refresh').onclick=loadState
 el('exit').onclick=async()=>{try{await api('logout',{});location.replace('/admin')}catch(e){error(e)}}
+setTimeout(()=>location.replace('/admin'),1800000)
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 loadState()

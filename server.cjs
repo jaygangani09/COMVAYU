@@ -354,7 +354,7 @@ async function createApp(folder,invite,secure=true){
         check(req.headers['if-match']===user.revision,409,'Reload the current account before generating.')
         const payload=await body(req,1600000)
         const result=await ai.assist(redis,user,payload,check)
-        await audit(user.id,'AI request completed')
+        await audit(user.id,'AI request completed · '+(payload.task==='image'?'image':payload.photo?'analysis':'text'))
         return send(result)
       }
       if(route==='GET /purchases.js')return send(purchasesScript,'text/javascript; charset=utf-8')

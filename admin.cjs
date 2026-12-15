@@ -6,6 +6,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
   console.log('COMVAYU administrator '+(root?'linked to existing account':'disabled - no matching configured account'))
   const dashboard=read('admin.html')
   const login=read('login.html').replace('Welcome back','Administrator sign-in').replace('Sign in to your private listing workspace.','Use your authorized COMVAYU account. Admin access expires after 30 minutes.').replace('id="toggle"','hidden id="toggle"').replace("'/api/login'","'/admin/login'").replace("location.replace('/')","location.replace('/admin')")
+  const loginHash=hash(login.split('<script>')[1].split('</script>')[0].replaceAll('\r\n','\n')).toString('base64')
   const defaults={registration:true,maintenance:false,polling:true,brand:'COMVAYU'}
   async function settings(){
     if(!root)return defaults
@@ -24,6 +25,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     check(await redis.get(key)===name&&await redis.getDel(key)===name,403,'A valid workspace invitation is required.')
   }
   async function route(req,res,send){
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self' 'sha256-"+loginHash+"'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
     const endpoint=req.method+' '+req.url
     const sid=req.headers.cookie?.match(/(?:^|; *)cv_admin=([a-f0-9]{64})(?:;|$)/)?.[1]||''
     const session=v=>'cv:admin:'+hash(v).toString('hex')
@@ -62,18 +64,20 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     if(endpoint==='GET /admin/app.js')return send(read('admin.js'),'text/javascript; charset=utf-8')
     if(endpoint==='GET /admin/api/overview'){
       const users=await sql(`SELECT u.id,u.name,u.access_policy,
-        a.last_login,a.last_activity,a.generations,coalesce(i.bytes,0) AS bytes
+        a.last_login,a.last_activity,a.generations,a.generated_images,coalesce(i.bytes,0) AS bytes
         FROM cv_users u LEFT JOIN (SELECT owner,max(occurred) FILTER (WHERE event IN ('Signed in','Account created','Admin signed in')) AS last_login,
-        max(occurred) AS last_activity,count(*) FILTER (WHERE event='AI request completed' AND occurred>=now()-interval '30 days')::int AS generations
+        max(occurred) AS last_activity,count(*) FILTER (WHERE event LIKE 'AI request completed%' AND occurred>=now()-interval '30 days')::int AS generations,
+        count(*) FILTER (WHERE event='AI request completed · image' AND occurred>=now()-interval '30 days')::int AS generated_images
         FROM cv_audit GROUP BY owner) a ON a.owner=u.id
         LEFT JOIN (SELECT owner,sum(bytes) AS bytes FROM cv_images GROUP BY owner) i ON i.owner=u.id ORDER BY u.id DESC`)
       const events=await sql('SELECT u.name,a.event,a.occurred FROM cv_audit a JOIN cv_users u ON u.id=a.owner ORDER BY a.id DESC LIMIT 100')
       const db=await one('SELECT pg_database_size(current_database()) AS bytes')
       const writable=await require('node:fs/promises').access(folder,2).then(()=>true,()=>false)
       return send({me,settings:await settings(),backup:backupHealth,enabled,ai:ai.capabilities(),database:db.bytes,writable,redis:await redis.ping()==='PONG',
-        users:users.rows.map(u=>({...profile(u),lastLogin:u.last_login,lastActivity:u.last_activity,generations:u.generations||0,bytes:Number(u.bytes)})),events:events.rows})
+        users:users.rows.map(u=>({...profile(u),lastLogin:u.last_login,lastActivity:u.last_activity,generations:u.generations||0,generatedImages:u.generated_images||0,bytes:Number(u.bytes)})),events:events.rows})
     }
     check(id===root,403,'Super Admin access required.')
+    check(req.method==='POST',404,'Not found')
     const data=await body(req,4096)
     if(endpoint==='POST /admin/api/invite'){
       const name=String(data?.name||'').trim().toLowerCase()

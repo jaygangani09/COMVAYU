@@ -162,3 +162,14 @@ Operators can run `node backup.cjs backup` from the app container to make a manu
 4. Verify account sign-in, record counts, inventory, settlements, images and account activity in isolation. Keep the live service unchanged. Switching traffic to recovered data requires an independent decision and reconciliation of any newer writes.
 
 GitHub Actions exercises recovery using synthetic accounts, a private image, a temporary object store and a second PostgreSQL database. It checks corruption detection, restoration, retention and overwrite protection. Production verifies storage read-back separately.
+
+## Phase 11 administration
+
+Set COMVAYU_ADMIN_USER on the application service to the username of an existing, enabled account. Restart the app and confirm that the startup log reports an existing administrator. Matching is case-insensitive. The configured name is reserved during registration. Missing or unmatched configuration disables admin access. Never commit passwords or invite codes.
+
+Go to /admin and sign in separately using the authorized account. The 30-minute admin cookie is scoped to /admin and cannot authenticate to seller endpoints. Sign out from administration separately. Changing the account password or revoking all sessions invalidates both kinds of sessions. Keep the admin account password unique and restrict Railway variable access.
+
+- Overview and System display account totals, completed AI requests over 30 days, storage, backup status and provider configuration. The dedicated image generation count begins with this release. Activity shows the latest 100 audit events. User records, prompts and image files are not available from the administration API.
+- Users → Manage permits the Super Admin to suspend or reactivate accounts, grant read-only Auditor access, set a plan label and set AI request limits. An Auditor can view all account metadata and activity but cannot change platform settings. Saving a user policy invalidates their sessions. The configured Super Admin cannot be changed through this panel. Plan labels do not handle payments.
+- Invite user generates a username-bound Redis code valid for 24 hours and consumed at signup. Share it privately. No email is sent. The existing server invitation also works while registration is enabled.
+- Settings controls the administration header, invite registrations, marketplace imports and maintenance. Maintenance pauses seller access and marketplace imports. Announce it before switching it on so users can save their work. Admin access, backups and health checks remain available. Marketplace credentials stay in server configuration.
