@@ -1,7 +1,7 @@
 name: Dashboard CI
 on:
   push:
-    branches: [main, phase-2, phase-3, photo-assistant, phase-4, phase-5, phase-6, phase-7, phase-8, phase-9, phase-10]
+    branches: [main, phase-2, phase-3, photo-assistant, phase-4, phase-5, phase-6, phase-7, phase-8, phase-9, phase-10, phase-11]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -40,8 +40,11 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node test.cjs
       - run: node --check cloud.js
+      - run: node --check admin.js
+      - run: node --check admin.cjs
       - run: node --test server.test.cjs ai.test.cjs markets.test.cjs
       - run: node --test browser.test.cjs
+      - run: node --test admin.test.cjs
       - name: Package tested dashboard
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7

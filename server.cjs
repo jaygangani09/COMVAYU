@@ -161,8 +161,10 @@ async function createApp(folder,invite,secure=true){
   }
   async function sync(){
     if(!(enabled.Amazon||enabled.Flipkart))return
+    const config=await administration.settings()
+    if(config.maintenance||!config.polling)return
     if(!await redis.set(statusKey+':lease','1',{NX:true,EX:840}))return
-    const owner=await one('SELECT workspace FROM cv_users WHERE id=$1',account)
+    const owner=await one("SELECT workspace FROM cv_users WHERE id=$1 AND NOT coalesce((access_policy->>'suspended')::boolean,false)",account)
     if(!owner)return
     const from=new Date(Date.now()-7*86400000).toISOString()
     async function run(name,read){
@@ -224,6 +226,7 @@ async function createApp(folder,invite,secure=true){
   let busy=0
   const backupHealth={state:process.env.CV_BACKUP_BUCKET?'Checking':'Not configured',verified:null}
 
+  const administration=await require('./admin.cjs')({sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
   const server=http.createServer(async(req,res)=>{
     if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000')
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()')
@@ -244,6 +247,8 @@ async function createApp(folder,invite,secure=true){
 
       if(route==='POST /api/partners/meesho'){
         check(enabled.Meesho,404,'Unavailable')
+        const config=await administration.settings()
+        check(config.polling&&!config.maintenance&&await one("SELECT id FROM cv_users WHERE id=$1 AND NOT coalesce((access_policy->>'suspended')::boolean,false)",account),503,'Imports paused')
         const sig=req.headers['x-signature']
         let batch
         const raw=await body(req,250000,true)
@@ -256,6 +261,7 @@ async function createApp(folder,invite,secure=true){
       if(req.method!=='GET'){
         check(req.headers['x-comvayu']==='1' && (!req.headers.origin || req.headers.origin===(secure?'https://':'http://')+req.headers.host),403,'Request blocked')
       }
+      if(req.url==='/admin'||req.url.startsWith('/admin/'))return await administration.route(req,res,send)
       if(route==='GET /health'){
         await Promise.all([sql('SELECT 1'),redis.ping(),fs.promises.access(folder,fs.constants.W_OK)])
         return send({ok:true})
@@ -266,6 +272,15 @@ async function createApp(folder,invite,secure=true){
         cookie('',0)
         return send({ok:true})
       }
+      const config=await administration.settings()
+      if(config.maintenance){
+        res.setHeader('Retry-After','300')
+        if(route==='GET /'||route==='GET /index.html'){
+          res.statusCode=503
+          return send('<title>COMVAYU maintenance</title><h1>Scheduled maintenance</h1><p>Please try again shortly.</p>','text/html; charset=utf-8')
+        }
+        check(false,503,'Maintenance in progress. Please try later.')
+      }
       if(route==='POST /api/signup'||route==='POST /api/login'){
         const signup=route.endsWith('signup')
         const input=await body(req,4096)
@@ -275,8 +290,8 @@ async function createApp(folder,invite,secure=true){
         const [attempts]=await redis.multi().incr(limit).expire(limit,600,'NX').exec()
         check(attempts<=10 && busy<3,429,'Too many attempts. Try again later.')
 
-        if(signup)check(invite && timingSafeEqual(hash(invite),hash(String(input.invite||''))),403,'A valid workspace invitation is required.')
-        const old=await one('SELECT id,salt,digest,session_version FROM cv_users WHERE name=$1',name)
+        if(signup)await administration.authorizeSignup(name,String(input.invite||''),invite)
+        const old=await one('SELECT id,salt,digest,session_version,access_policy FROM cv_users WHERE name=$1',name)
         const salt=old?.salt||token()
         const digest=await secretDigest(input.password,salt)
         let owner=old?.id
@@ -288,7 +303,7 @@ async function createApp(folder,invite,secure=true){
         }else if(!old||!timingSafeEqual(digest,old.digest)){
           if(old)await audit(old.id,'Sign-in failed')
           check(false,401,'Incorrect username or password.')
-        }else await audit(old.id,'Signed in')
+        }else {check(!old.access_policy?.suspended,403,'Account suspended. Contact your administrator.');await audit(old.id,'Signed in')}
 
         const key=token()
         await redis.multi().del(limit).del(session(sid)).set(session(hash(key)),owner+':'+(old?.session_version||'0'),{EX:lifetime}).exec()
@@ -297,7 +312,8 @@ async function createApp(folder,invite,secure=true){
         return send({ok:true})
       }
       const [owner,version='0']=(await redis.get(session(sid))||'').split(':')
-      const user=owner && await one('SELECT id,name,revision FROM cv_users WHERE id=$1 AND session_version=$2',owner,version)
+      const user=owner && await one('SELECT id,name,revision,access_policy FROM cv_users WHERE id=$1 AND session_version=$2',owner,version)
+      check(!user?.access_policy?.suspended,403,'Account suspended.')
       if(route==='GET /'||route==='GET /index.html')return send(user?dashboard:login,'text/html; charset=utf-8')
       check(user,401,'Session expired. Sign in again.')
       if(route==='GET /api/activity'){
@@ -328,7 +344,12 @@ async function createApp(folder,invite,secure=true){
         return send({ok:true})
       }
 
-      if(route==='GET /api/ai')return send(ai.capabilities())
+      if(route==='GET /api/ai'){
+        const options=ai.capabilities()
+        if(user.access_policy?.text===0)options.text=false
+        if(user.access_policy?.images===0)options.image=false
+        return send(options)
+      }
       if(route==='POST /api/ai'){
         check(req.headers['if-match']===user.revision,409,'Reload the current account before generating.')
         const payload=await body(req,1600000)

@@ -96,10 +96,12 @@ async function assist(redis,user,payload,check){
   check(typeof task==='string'&&(Object.hasOwn(vision?photoTasks:tasks,task)||task==='image'),400,'Choose a supported task.')
   check(typeof input==='string'&&input.trim()&&input.length<=2600,400,'Supply up to 2,600 characters of product details.')
   const image=task==='image'
+  const maximum=image?(user.access_policy?.images??5):(user.access_policy?.text??30)
+  check(maximum>0,403,'This AI feature has been disabled by your administrator.')
   check(image?capabilities().image&&payload.confirmed===true:vision||capabilities().text,503,'Provider unavailable or confirmation missing.')
   const key='cv:ai:'+user.id+(image?':images':':text')
   const [count]=await redis.multi().incr(key).expire(key,image?86400:3600,'NX').exec()
-  check(count<=(image?5:30),429,'Generation limit reached. Try again later.')
+  check(count<=maximum,429,'Generation limit reached. Try again later.')
   const lock=key+':busy'
   check(await redis.set(lock,'1',{NX:true,EX:180}),429,'A draft is already processing. Please wait.')
   try{return vision?await withPhoto(task,input,photo):await generate(task,input)}
