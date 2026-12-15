@@ -100,12 +100,12 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const synced=await (await call('/api/workspace',200,c)).json()
  assert.ok(synced.data.orders.some(x=>x['Order ID']==='M1'))
  assert.equal((await (await call('/api/workspace',200,c)).json()).revision,synced.revision)
- const activity=await (await call('/api/activity',200,c)).json()
+ const {events:activity}=await (await call('/api/activity',200,c)).json()
  assert.ok(activity.some(x=>x.event==='Sign-in failed'))
  assert.ok(activity.some(x=>x.event==='Private image uploaded'))
  assert.ok(activity.some(x=>x.event.includes('inventory')))
  assert.ok(!JSON.stringify(activity).includes(login.password))
- assert.ok(!(await (await call('/api/activity',200,b)).json()).some(x=>x.event==='Private image uploaded'))
+ assert.ok(!(await (await call('/api/activity',200,b)).json()).events.some(x=>x.event==='Private image uploaded'))
  const second=(await call('/api/login',200,'','POST',login)).headers.get('set-cookie').split(';')[0]
  await call('/api/security/revoke',403,c,'POST',{current:'incorrect-pass-123'})
  await call('/api/security/revoke',200,c,'POST',{current:login.password})
@@ -127,7 +127,10 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  recovery.pathname='/cv_'+Date.now()+'_recovery'
  const destination=new Pool({connectionString:recovery.href})
  t.after(async()=>{await destination.end();await source.end()})
+ const expired='comvayu/v1/1000000000000-00000000-0000-0000-0000-000000000000/manifest.json'
+ store.set(expired,Buffer.from('expired'))
  const manifest=await backup.daily(source,file,adapter)
+ assert.ok(!store.has(expired))
  const prefix=manifest.slice(0,-'manifest.json'.length)
  assert.equal(await backup.daily(source,file,adapter),manifest)
  await source.query('CREATE DATABASE '+recovery.pathname.slice(1))

@@ -222,6 +222,7 @@ async function createApp(folder,invite,secure=true){
   const dashboard=read('index.html').replace('<script>','<script>window.requireCloud=true</script><script src="/cloud.js"></script><script>')
   const login=read('login.html'), client=read('cloud.js')
   let busy=0
+  const backupHealth={state:process.env.CV_BACKUP_BUCKET?'Checking':'Not configured',verified:null}
 
   const server=http.createServer(async(req,res)=>{
     if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000')
@@ -301,7 +302,7 @@ async function createApp(folder,invite,secure=true){
       check(user,401,'Session expired. Sign in again.')
       if(route==='GET /api/activity'){
         const result=await sql('SELECT occurred,event FROM cv_audit WHERE owner=$1 ORDER BY id DESC LIMIT 100',user.id)
-        return send(result.rows)
+        return send({events:result.rows,backup:backupHealth})
       }
       if(route==='POST /api/security/password'||route==='POST /api/security/revoke'){
         const change=route.endsWith('/password')
@@ -414,17 +415,18 @@ async function createApp(folder,invite,secure=true){
     const backup=require('./backup.cjs')
     const run=()=>{
       if(backupJob)return
-      backupJob=Promise.resolve().then(()=>backup.daily(pool,folder,backup.bucket())).catch(e=>console.error('Daily backup failed',e.name,e.$metadata?.httpStatusCode||'')).finally(()=>{backupJob=null})
+      backupJob=Promise.resolve().then(()=>backup.daily(pool,folder,backup.bucket())).then(key=>{
+        backupHealth.state='Verified'
+        backupHealth.verified=new Date(Number(key.split('/')[2].slice(0,13))).toISOString()
+      }).catch(e=>{
+        backupHealth.state='Backup check failed'
+        console.error('Daily backup failed',e.name,e.$metadata?.httpStatusCode||'')
+      }).finally(()=>{backupJob=null})
     }
     server.once('listening',run)
     backupTimer=setInterval(run,3600000)
   }
   server.on('close',()=>{clearInterval(cleanup);clearInterval(backupTimer);redis.destroy();pool.end()})
-  if(process.env.OLLAMA_URL){
-    ai.generate('listing','Product: blue cotton shirt, Marketplace: Shopify').then(result=>{
-      console.log('Ollama sample draft verified:',result.draft.Title.slice(0,80))
-    }).catch(()=>console.warn('Ollama sample draft unavailable'))
-  }
   return server
 }
 module.exports={createApp}

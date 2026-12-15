@@ -42,10 +42,12 @@ const cloud={
   async security(){
     await this.queue
     if(this.failed)return this.recover()
-    show('Security and activity','<p>Changing your password or revoking sessions signs you out on every device. Save any open edits first.</p><div class="flex wrap">'+button('Change password','cloud.securityForm(true)')+button('Sign out everywhere','cloud.securityForm(false)')+'</div><h3>Recent activity</h3><p>Latest 100 events · IST · 90-day retention</p><div id="accountEvents" role="status">Loading…</div>')
+    show('Security and activity','<p>Changing your password or revoking sessions signs you out on every device. Save any open edits first.</p><div class="flex wrap">'+button('Change password','cloud.securityForm(true)')+button('Sign out everywhere','cloud.securityForm(false)')+'</div><p id="backupHealth"></p><h3>Recent activity</h3><p>Latest 100 events · IST · 90-day retention</p><div id="accountEvents" role="status">Loading…</div>')
     const box=document.getElementById('accountEvents')
     try{
-      const events=await this.request('/api/activity')
+      const {events,backup}=await this.request('/api/activity')
+      if(!box.isConnected)return
+      document.getElementById('backupHealth').textContent='Application backup · '+backup.state+(backup.verified?' · '+new Date(backup.verified).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST':'')
       box.innerHTML=events.map(row=>'<p>'+E(row.event)+'<small>'+E(new Date(row.occurred).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))+'</small></p>').join('')||'No activity recorded yet.'
     }catch(e){box.textContent=e.message}
   },
