@@ -76,6 +76,56 @@ async function createApp(folder,invite,secure=true){
       bytes integer NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
     CREATE INDEX IF NOT EXISTS cv_image_owner ON cv_images(owner);
   `)
+  await sql(`
+    ALTER TABLE cv_users ADD COLUMN IF NOT EXISTS session_version bigint NOT NULL DEFAULT 0;
+    CREATE TABLE IF NOT EXISTS cv_audit(
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      owner bigint NOT NULL REFERENCES cv_users(id) ON DELETE CASCADE,
+      event text NOT NULL,
+      occurred timestamptz NOT NULL DEFAULT now());
+    CREATE INDEX IF NOT EXISTS cv_audit_owner ON cv_audit(owner,id DESC);
+    CREATE INDEX IF NOT EXISTS cv_audit_time ON cv_audit(occurred);
+    CREATE OR REPLACE FUNCTION cv_log_change() RETURNS trigger LANGUAGE plpgsql AS $audit$
+    DECLARE label text;
+    BEGIN
+      IF TG_TABLE_NAME='cv_images' THEN
+        IF TG_OP='INSERT' THEN
+          INSERT INTO cv_audit(owner,event) VALUES(NEW.owner,'Private image uploaded');
+        ELSE
+          INSERT INTO cv_audit(owner,event) VALUES(OLD.owner,'Private image deleted');
+        END IF;
+      ELSIF TG_OP='INSERT' THEN
+        INSERT INTO cv_audit(owner,event) VALUES(NEW.id,'Account created');
+      ELSIF NEW.session_version<>OLD.session_version THEN
+        INSERT INTO cv_audit(owner,event) VALUES(NEW.id,CASE WHEN NEW.digest<>OLD.digest THEN 'Password changed and sessions revoked' ELSE 'All sessions revoked' END);
+      ELSIF NEW.revision<>OLD.revision THEN
+        SELECT string_agg(v.title,', ' ORDER BY v.title) INTO label FROM
+          (VALUES ('1','catalog'),('2','competitors'),('3','keywords'),('4','images'),('6','tasks'),('7','reports'),
+          ('orders','orders'),('stock','inventory'),('settlements','settlements'),('ads','advertising'),
+          ('suppliers','suppliers'),('purchases','purchases'),('forecastAuto','automation')) AS v(k,title)
+          WHERE OLD.workspace->v.k IS DISTINCT FROM NEW.workspace->v.k;
+        INSERT INTO cv_audit(owner,event) VALUES(NEW.id,
+          CASE WHEN OLD.market_feed IS NOT NULL AND NEW.market_feed IS NULL THEN 'Marketplace sync' ELSE 'Workspace saved' END
+          ||coalesce(' · '||label,''));
+      END IF;
+      RETURN NULL;
+    END;
+    $audit$;
+    CREATE OR REPLACE TRIGGER cv_account_activity AFTER INSERT OR UPDATE ON cv_users FOR EACH ROW EXECUTE FUNCTION cv_log_change();
+    CREATE OR REPLACE TRIGGER cv_image_activity AFTER INSERT OR DELETE ON cv_images FOR EACH ROW EXECUTE FUNCTION cv_log_change();
+  `)
+  const audit=(owner,event)=>sql('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',owner,event)
+  const trimAudit=()=>sql("DELETE FROM cv_audit WHERE occurred<now()-interval '90 days'").catch(()=>console.warn('Audit cleanup unavailable'))
+  const cleanup=setInterval(trimAudit,86400000)
+  cleanup.unref()
+  trimAudit()
+  const secretDigest=async(password,salt)=>{
+    check(busy<3,429,'Try again shortly.')
+    busy++
+    try{return await derive(password,salt,64,{N:32768,r:8,p:3,maxmem:64*MB})}
+    finally{busy--}
+  }
+
   async function locked(owner,work){
     const client=await pool.connect()
     try{
@@ -174,6 +224,10 @@ async function createApp(folder,invite,secure=true){
   let busy=0
 
   const server=http.createServer(async(req,res)=>{
+    if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000')
+    res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()')
+    res.setHeader('X-Frame-Options','DENY')
+    res.setHeader('Cross-Origin-Opener-Policy','same-origin')
     res.setHeader('Cache-Control','no-store')
     res.setHeader('X-Content-Type-Options','nosniff')
     res.setHeader('Referrer-Policy','no-referrer')
@@ -206,7 +260,8 @@ async function createApp(folder,invite,secure=true){
         return send({ok:true})
       }
       if(route==='POST /api/logout'){
-        await redis.del(session(sid))
+        const ended=await redis.getDel(session(sid))
+        if(ended)await audit(ended.split(':')[0],'Signed out')
         cookie('',0)
         return send({ok:true})
       }
@@ -220,33 +275,65 @@ async function createApp(folder,invite,secure=true){
         check(attempts<=10 && busy<3,429,'Too many attempts. Try again later.')
 
         if(signup)check(invite && timingSafeEqual(hash(invite),hash(String(input.invite||''))),403,'A valid workspace invitation is required.')
-        const old=await one('SELECT id,salt,digest FROM cv_users WHERE name=$1',name)
+        const old=await one('SELECT id,salt,digest,session_version FROM cv_users WHERE name=$1',name)
         const salt=old?.salt||token()
-        let digest
-        busy++
-        try{digest=await derive(input.password,salt,64,{N:32768,r:8,p:3,maxmem:64*MB})}finally{busy--}
+        const digest=await secretDigest(input.password,salt)
         let owner=old?.id
         if(signup){
           const result=await one('INSERT INTO cv_users(name,salt,digest,revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id',name,salt,digest,token())
           check(result,409,'Username already registered.')
           owner=result.id
 
-        }else check(old&&timingSafeEqual(digest,old.digest),401,'Incorrect username or password.')
+        }else if(!old||!timingSafeEqual(digest,old.digest)){
+          if(old)await audit(old.id,'Sign-in failed')
+          check(false,401,'Incorrect username or password.')
+        }else await audit(old.id,'Signed in')
 
         const key=token()
-        await redis.multi().del(limit).del(session(sid)).set(session(hash(key)),String(owner),{EX:lifetime}).exec()
+        await redis.multi().del(limit).del(session(sid)).set(session(hash(key)),owner+':'+(old?.session_version||'0'),{EX:lifetime}).exec()
 
         cookie(key,lifetime)
         return send({ok:true})
       }
-      const owner=await redis.get(session(sid))
-      const user=owner && await one('SELECT id,name,revision FROM cv_users WHERE id=$1',owner)
+      const [owner,version='0']=(await redis.get(session(sid))||'').split(':')
+      const user=owner && await one('SELECT id,name,revision FROM cv_users WHERE id=$1 AND session_version=$2',owner,version)
       if(route==='GET /'||route==='GET /index.html')return send(user?dashboard:login,'text/html; charset=utf-8')
       check(user,401,'Session expired. Sign in again.')
+      if(route==='GET /api/activity'){
+        const result=await sql('SELECT occurred,event FROM cv_audit WHERE owner=$1 ORDER BY id DESC LIMIT 100',user.id)
+        return send(result.rows)
+      }
+      if(route==='POST /api/security/password'||route==='POST /api/security/revoke'){
+        const change=route.endsWith('/password')
+        const input=await body(req,2048)
+        const current=input?.current
+        check(typeof current==='string'&&current.length>=12&&current.length<=256,400,'Enter your current password.')
+        if(change)check(typeof input.next==='string'&&input.next.length>=12&&input.next.length<=256&&input.next!==current,400,'Use a different password of 12–256 characters.')
+        const limit='cv:security:'+user.id
+        const [attempts]=await redis.multi().incr(limit).expire(limit,600,'NX').exec()
+        check(attempts<=5,429,'Too many attempts. Try again later.')
+        const auth=await one('SELECT salt,digest FROM cv_users WHERE id=$1 AND session_version=$2',user.id,version)
+        check(auth,401,'Sign in again.')
+        if(!timingSafeEqual(await secretDigest(current,auth.salt),auth.digest)){
+          await audit(user.id,'Account security check failed')
+          check(false,403,'Incorrect current password.')
+        }
+        const salt=change?token():auth.salt
+        const digest=change?await secretDigest(input.next,salt):auth.digest
+        const updated=await sql('UPDATE cv_users SET salt=$1,digest=$2,session_version=session_version+1 WHERE id=$3 AND session_version=$4',salt,digest,user.id,version)
+        check(updated.rowCount,409,'Account changed. Sign in again.')
+        cookie('',0)
+        await redis.del([session(sid),limit])
+        return send({ok:true})
+      }
+
       if(route==='GET /api/ai')return send(ai.capabilities())
       if(route==='POST /api/ai'){
         check(req.headers['if-match']===user.revision,409,'Reload the current account before generating.')
-        return send(await ai.assist(redis,user,await body(req,1600000),check))
+        const payload=await body(req,1600000)
+        const result=await ai.assist(redis,user,payload,check)
+        await audit(user.id,'AI request completed')
+        return send(result)
       }
       if(route==='GET /purchases.js')return send(purchasesScript,'text/javascript; charset=utf-8')
       if(route==='GET /campaigns.js')return send(campaignsScript,'text/javascript; charset=utf-8')
@@ -319,7 +406,20 @@ async function createApp(folder,invite,secure=true){
     server.once('listening',poll)
     server.once('close',()=>clearInterval(timer))
   }
-  server.on('close',()=>{redis.destroy();pool.end()})
+  server.headersTimeout=15000
+  server.requestTimeout=60000
+  server.keepAliveTimeout=5000
+  let backupJob,backupTimer
+  if(process.env.CV_BACKUP_BUCKET&&require.main===module){
+    const backup=require('./backup.cjs')
+    const run=()=>{
+      if(backupJob)return
+      backupJob=Promise.resolve().then(()=>backup.daily(pool,folder,backup.bucket())).catch(e=>console.error('Daily backup failed',e.name,e.$metadata?.httpStatusCode||'')).finally(()=>{backupJob=null})
+    }
+    server.once('listening',run)
+    backupTimer=setInterval(run,3600000)
+  }
+  server.on('close',()=>{clearInterval(cleanup);clearInterval(backupTimer);redis.destroy();pool.end()})
   if(process.env.OLLAMA_URL){
     ai.generate('listing','Product: blue cotton shirt, Marketplace: Shopify').then(result=>{
       console.log('Ollama sample draft verified:',result.draft.Title.slice(0,80))
@@ -332,6 +432,11 @@ if(require.main===module){
   const prod=process.env.NODE_ENV==='production'
   if(prod && !fs.readFileSync('/proc/self/mountinfo','utf8').includes(' /data '))throw Error('Persistent /data mount required')
   createApp(prod?'/data/images':'./local-images',process.env.COMVAYU_INVITE,prod)
-    .then(server=>server.listen(Number(process.env.PORT||8080),prod?'0.0.0.0':'127.0.0.1',()=>console.log('COMVAYU ready with PostgreSQL and Redis')))
+    .then(server=>{
+      const stop=()=>{server.close();setTimeout(()=>process.exit(1),25000).unref()}
+      process.once('SIGTERM',stop)
+      process.once('SIGINT',stop)
+      server.listen(Number(process.env.PORT||8080),prod?'0.0.0.0':'127.0.0.1',()=>console.log('COMVAYU ready with PostgreSQL and Redis'))
+    })
     .catch(e=>{console.error('Startup failed',e.code||e.name);process.exit(1)})
 }

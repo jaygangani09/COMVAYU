@@ -37,8 +37,36 @@ const cloud={
   },
   account(){
     if(this.failed)return this.recover()
-    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p><br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Sign out','cloud.logout()'))
+    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p><br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Security and activity','cloud.security()')+'<br>'+button('Sign out','cloud.logout()'))
   },
+  async security(){
+    await this.queue
+    if(this.failed)return this.recover()
+    show('Security and activity','<p>Changing your password or revoking sessions signs you out on every device. Save any open edits first.</p><div class="flex wrap">'+button('Change password','cloud.securityForm(true)')+button('Sign out everywhere','cloud.securityForm(false)')+'</div><h3>Recent activity</h3><p>Latest 100 events · IST · 90-day retention</p><div id="accountEvents" role="status">Loading…</div>')
+    const box=document.getElementById('accountEvents')
+    try{
+      const events=await this.request('/api/activity')
+      box.innerHTML=events.map(row=>'<p>'+E(row.event)+'<small>'+E(new Date(row.occurred).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))+'</small></p>').join('')||'No activity recorded yet.'
+    }catch(e){box.textContent=e.message}
+  },
+  securityForm(change){
+    show(change?'Change password':'Sign out everywhere','<form id="securityForm"><label>Current password<input name="current" type="password" autocomplete="current-password" minlength="12" maxlength="256" required></label>'+
+      (change?'<label>New password<input name="next" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label><label>Confirm new password<input name="repeat" type="password" autocomplete="new-password" required></label>':'')+
+      '<p role="status"></p><button class="primary" type="submit">'+(change?'Change password and sign out':'Revoke all sessions')+'</button></form>')
+    const form=document.getElementById('securityForm'),status=form.querySelector('[role=status]'),submit=form.querySelector('button')
+    form.onsubmit=async e=>{
+      e.preventDefault()
+      const {current,next,repeat}=Object.fromEntries(new FormData(form))
+      if(change&&next!==repeat){status.textContent='New passwords do not match.';return}
+      submit.disabled=true
+      try{
+        await this.request('/api/security/'+(change?'password':'revoke'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({current,next})})
+        form.reset()
+        location.replace('/')
+      }catch(err){status.textContent=err.message;submit.disabled=false}
+    }
+  },
+
   importLocal(){
     if(d.orders?.length||[1,2,3,4,6,7].some(n=>d[n].length))return alert('This workspace already contains records.')
     try{

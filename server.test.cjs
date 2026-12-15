@@ -100,4 +100,54 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const synced=await (await call('/api/workspace',200,c)).json()
  assert.ok(synced.data.orders.some(x=>x['Order ID']==='M1'))
  assert.equal((await (await call('/api/workspace',200,c)).json()).revision,synced.revision)
+ const activity=await (await call('/api/activity',200,c)).json()
+ assert.ok(activity.some(x=>x.event==='Sign-in failed'))
+ assert.ok(activity.some(x=>x.event==='Private image uploaded'))
+ assert.ok(activity.some(x=>x.event.includes('inventory')))
+ assert.ok(!JSON.stringify(activity).includes(login.password))
+ assert.ok(!(await (await call('/api/activity',200,b)).json()).some(x=>x.event==='Private image uploaded'))
+ const second=(await call('/api/login',200,'','POST',login)).headers.get('set-cookie').split(';')[0]
+ await call('/api/security/revoke',403,c,'POST',{current:'incorrect-pass-123'})
+ await call('/api/security/revoke',200,c,'POST',{current:login.password})
+ await call('/api/workspace',401,c)
+ await call('/api/activity',401,second)
+ const third=(await call('/api/login',200,'','POST',login)).headers.get('set-cookie').split(';')[0]
+ const next='updated-test-password-4321'
+ await call('/api/security/password',200,third,'POST',{current:login.password,next})
+ await call('/api/workspace',401,third)
+ await call('/api/login',401,'','POST',login)
+ const fresh=(await call('/api/login',200,'','POST',{...login,password:next})).headers.get('set-cookie').split(';')[0]
+ const upload=await (await call('/api/images',200,fresh,'POST',png,{'If-Match':synced.revision})).json()
+ const {Pool}=require('pg')
+ const backup=require('./backup.cjs')
+ const source=new Pool({connectionString:process.env.TEST_DATABASE_URL})
+ const store=new Map()
+ const adapter={list:async()=>[...store.keys()],get:async k=>store.get(k),put:async(k,v)=>store.set(k,v),remove:async k=>store.delete(k)}
+ const recovery=new URL(process.env.TEST_DATABASE_URL)
+ recovery.pathname='/cv_'+Date.now()+'_recovery'
+ const destination=new Pool({connectionString:recovery.href})
+ t.after(async()=>{await destination.end();await source.end()})
+ const manifest=await backup.daily(source,file,adapter)
+ const prefix=manifest.slice(0,-'manifest.json'.length)
+ assert.equal(await backup.daily(source,file,adapter),manifest)
+ await source.query('CREATE DATABASE '+recovery.pathname.slice(1))
+ const target=dir+'/restored'
+ await stop()
+ process.env.DATABASE_URL=recovery.href
+ const isolated=await createApp(target,'invite',false)
+ await new Promise(ok=>isolated.listen(0,'127.0.0.1',ok))
+ try{
+   const original=store.get(prefix+'0.gz')
+   store.set(prefix+'0.gz',Buffer.from('corrupted'))
+   await assert.rejects(backup.restore(destination,target,adapter,prefix),/checksum/)
+   store.set(prefix+'0.gz',original)
+   await backup.restore(destination,target,adapter,prefix)
+   const recovered=(await destination.query('SELECT workspace FROM cv_users WHERE name=$1',[login.name])).rows[0]
+   assert.deepEqual(recovered.workspace,synced.data)
+   assert.deepEqual(fs.readFileSync(target+'/'+upload.url.split('/').pop()),png)
+   assert.ok((await destination.query('SELECT id FROM cv_audit')).rowCount>0)
+   await assert.rejects(backup.restore(destination,target,adapter,prefix),/empty/)
+ }finally{await new Promise(ok=>isolated.close(ok))}
+
+
 })
