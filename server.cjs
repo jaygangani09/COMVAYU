@@ -246,6 +246,7 @@ async function createApp(folder,invite,secure=true){
   const backupHealth={state:process.env.CV_BACKUP_BUCKET?'Checking':'Not configured',verified:null}
 
   const administration=await require('./admin.cjs')({sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
+  const teams=await require('./teams.cjs')({sql,one,token,check,body,locked,root:administration.root})
   const server=http.createServer(async(req,res)=>{
     if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000')
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()')
@@ -333,7 +334,7 @@ async function createApp(folder,invite,secure=true){
         return send({ok:true})
       }
       const [owner,version='0']=(await redis.get(session(sid))||'').split(':')
-      const user=owner && await one('SELECT id,name,revision,access_policy FROM cv_users WHERE id=$1 AND session_version=$2',owner,version)
+      let user=owner && await one('SELECT id,name,revision,access_policy FROM cv_users WHERE id=$1 AND session_version=$2',owner,version)
       check(!user?.access_policy?.suspended,403,'Account suspended.')
       if(route==='GET /'||route==='GET /index.html')return send(user?dashboard:login,'text/html; charset=utf-8')
       check(user,401,'Session expired. Sign in again.')
@@ -365,8 +366,23 @@ async function createApp(folder,invite,secure=true){
         return send({ok:true})
       }
 
+      if(route==='GET /api/businesses'||route==='POST /api/businesses')return send(await teams.manage(user,req))
+      const actor=user
+      const image=req.url.match(/^\/api\/images\/([a-f0-9]{64})(?:\?business=([1-9]\d{0,17}))?$/)
+      const selection=image?.[2]||req.headers['x-business']
+      const business=selection?await teams.resolve(actor,selection,req.method!=='GET'):null
+      if(business)user={id:business.owner,name:business.username,access_policy:business.access_policy,revision:business.revision}
+      const extra=business&&!business.original?business.id:null
+      const table=extra?'cv_businesses':'cv_users'
+      const record=extra||user.id
+      const write=work=>locked(user.id,async(current,q)=>{
+        if(business)await teams.resolve(actor,selection,true,q)
+        if(extra)current=(await q('SELECT revision,workspace::text FROM cv_businesses WHERE id=$1 FOR UPDATE',extra)).rows[0]
+        return work(current,q)
+      })
       if(route==='GET /api/ai'){
         const options=ai.capabilities()
+        if(business?.role==='Viewer')return send({text:false,image:false})
         if(user.access_policy?.text===0)options.text=false
         if(user.access_policy?.images===0)options.image=false
         return send(options)
@@ -383,24 +399,31 @@ async function createApp(folder,invite,secure=true){
       if(route==='GET /finance.js')return send(financeScript,'text/javascript; charset=utf-8')
       if(route==='GET /inventory.js')return send(inventory,'text/javascript; charset=utf-8')
       if(route==='GET /cloud.js')return send(client,'text/javascript; charset=utf-8')
-      if(route==='GET /api/workspace')return send(await workspace(user))
+      if(route==='GET /api/workspace'){
+        const state=extra?await one('SELECT revision,workspace AS data FROM cv_businesses WHERE id=$1',extra):await workspace(user)
+        return send({...state,name:actor.name,business:business?{id:business.id,name:business.name,role:business.role,owner:business.username}:null})
+      }
       if(route==='PUT /api/workspace'){
         const payload=await body(req,4*MB)
         check(valid(payload?.data),400,'Invalid workspace or missing product reference.')
-        const previous=await one("SELECT workspace->'stock' AS stock,workspace->'purchases' AS purchases FROM cv_users WHERE id=$1 AND revision=$2",user.id,String(payload.revision))
+        const previous=await one("SELECT workspace->'stock' AS stock,workspace->'purchases' AS purchases FROM "+table+" WHERE id=$1 AND revision=$2",record,String(payload.revision))
         if(previous)check(purchasing.preserved(previous,payload.data),409,'Purchase order history changed. Reload this workspace.')
         if(previous?.stock?.length){
           const next=payload.data.stock
           check(next&&next.length>=previous.stock.length&&require('node:util').isDeepStrictEqual(previous.stock,next.slice(0,previous.stock.length)),409,'Stock history changed. Reload and record a new movement.')
         }
         const revision=token()
-        const result=await sql('UPDATE cv_users SET workspace=$1,revision=$2 WHERE id=$3 AND revision=$4',JSON.stringify(payload.data),revision,user.id,String(payload.revision))
+        const result=await write(async(_,q)=>{
+          const updated=await q('UPDATE '+table+' SET workspace=$1,revision=$2 WHERE id=$3 AND revision=$4',JSON.stringify(payload.data),revision,record,String(payload.revision))
+          if(updated.rowCount&&business)await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',user.id,'Workspace saved · '+business.name+' · '+actor.name)
+          return updated
+        })
         check(result.rowCount,409,'Workspace changed in another tab. Download your changes before reloading.')
         return send({revision})
       }
 
       if(route==='GET /api/images'){
-        return send((await sql('SELECT id,bytes FROM cv_images WHERE owner=$1 ORDER BY created_at DESC',user.id)).rows)
+        return send((await sql('SELECT id,bytes FROM cv_images WHERE owner=$1 AND business IS NOT DISTINCT FROM $2 ORDER BY created_at DESC',user.id,extra)).rows)
       }
       if(route==='POST /api/images'){
         const bytes=await body(req,5*MB,true)
@@ -408,30 +431,30 @@ async function createApp(folder,invite,secure=true){
         check(mime,415,'Choose a PNG, JPEG or WebP image.')
         check(req.headers['if-match']===user.revision,409,'Reload this workspace before uploading.')
         const id=token()
-        await locked(user.id,async(current,query)=>{
+        await write(async(current,query)=>{
           check(current.revision===user.revision,409,'Reload before uploading.')
           const usage=await query('SELECT COALESCE(sum(bytes),0) AS used FROM cv_images WHERE owner=$1',user.id)
           check(Number(usage.rows[0].used)+bytes.length<=50*MB,413,'Image quota reached (50 MB).')
-          await query('INSERT INTO cv_images(id,owner,mime,bytes) VALUES($1,$2,$3,$4)',id,user.id,mime,bytes.length)
+          await query('INSERT INTO cv_images(id,owner,mime,bytes,business) VALUES($1,$2,$3,$4,$5)',id,user.id,mime,bytes.length,extra)
           await fs.promises.writeFile(path.join(folder,id),bytes,{flag:'wx',mode:0o600})
         })
 
         return send({url:'/api/images/'+id})
       }
-      const image=req.url.match(/^\/api\/images\/([a-f0-9]{64})$/)
+
 
       if(image && req.method==='DELETE'){
-        await locked(user.id,async(current,query)=>{
+        await write(async(current,query)=>{
           check(req.headers['if-match']===current.revision,409,'Reload your workspace first.')
           check(!current.workspace?.includes(image[1]),409,'This image is still linked to a record.')
-          check((await query('DELETE FROM cv_images WHERE id=$1 AND owner=$2',image[1],user.id)).rowCount,404,'Image unavailable')
+          check((await query('DELETE FROM cv_images WHERE id=$1 AND owner=$2 AND business IS NOT DISTINCT FROM $3',image[1],user.id,extra)).rowCount,404,'Image unavailable')
         })
         await fs.promises.unlink(path.join(folder,image[1]))
 
         return send({ok:true})
       }
       if(image && req.method==='GET'){
-        const row=await one('SELECT mime FROM cv_images WHERE id=$1 AND owner=$2',image[1],user.id)
+        const row=await one('SELECT mime FROM cv_images WHERE id=$1 AND owner=$2 AND business IS NOT DISTINCT FROM $3',image[1],user.id,extra)
         check(row,404,'Image unavailable')
         res.setHeader('Cross-Origin-Resource-Policy','same-origin')
         return send(await fs.promises.readFile(path.join(folder,image[1])),row.mime)

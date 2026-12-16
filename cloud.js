@@ -1,13 +1,26 @@
 const cloud={
+  selection:location.hash.match(/^#business-([1-9]\d{0,17})$/)?.[1]||'',
+  imageUrl(url){return this.selection?url+'?business='+this.selection:url},
   pending:0, failed:false, queue:Promise.resolve(), status:'Saved',
   async request(url,options={}){
-    const response=await fetch(url,{...options,headers:{'X-Comvayu':'1',...options.headers}})
+    const response=await fetch(url,{...options,headers:{'X-Comvayu':'1',...(this.selection?{'X-Business':this.selection}:{}),...options.headers}})
     const data=await response.json()
     if(!response.ok)throw Error(data.error)
     return data
   },
   async start(){
-    const state=await this.request('/api/workspace')
+    let state
+    try{state=await this.request('/api/workspace')}
+    catch(e){
+      if(!this.selection)throw e
+      history.replaceState(null,'','/')
+      this.selection=''
+      state=await this.request('/api/workspace')
+      alert('That business is unavailable. Opening your own business.')
+    }
+    this.business=state.business||{name:'My business',role:'Owner',owner:state.name}
+    this.viewer=this.business.role==='Viewer'
+    if(this.viewer)this.original=JSON.stringify(state.data||{1:[],2:[],3:[],4:[],6:[],7:[],history:[]})
     this.markets=state.marketplaces
     this.syncError=state.syncError
     this.name=state.name
@@ -19,6 +32,7 @@ const cloud={
     if(label)label.textContent=this.failed?'Unsaved':this.pending?'Saving…':'Saved'
   },
   save(data){
+    if(this.viewer)return
     const frozen=JSON.stringify(data)
     this.pending++
     this.update()
@@ -37,7 +51,7 @@ const cloud={
   },
   account(){
     if(this.failed)return this.recover()
-    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p><br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Security and activity','cloud.security()')+'<br>'+button('Sign out','cloud.logout()'))
+    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+button('Businesses and team','cloud.teams()')+'<br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p><br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Security and activity','cloud.security()')+'<br>'+button('Sign out','cloud.logout()'))
   },
   async security(){
     await this.queue
@@ -87,8 +101,8 @@ const cloud={
       const files=await this.request('/api/images'), records=JSON.stringify(d)
       const used=files.reduce((total,f)=>total+f.bytes,0)
       show('Private images','<p>'+(used/1048576).toFixed(2)+' of 50 MB used. Select an image to view or save a copy.</p>'+files.map((f,i)=>{
-        const url='/api/images/'+f.id
-        return '<div class="row" style="margin-top:12px"><a target="_blank" rel="noopener" href="'+url+'"><img loading="lazy" style="width:74px;height:66px;object-fit:cover" alt="Image '+(i+1)+'" src="'+url+'"></a><small>'+Math.ceil(f.bytes/1024)+' KB</small>'+(records.includes(f.id)?'In use':button('Delete unused','cloud.removeImage('+i+')'))+'</div>'
+        const url=this.imageUrl('/api/images/'+f.id)
+        return '<div class="row" style="margin-top:12px"><a target="_blank" rel="noopener" href="'+url+'"><img loading="lazy" style="width:74px;height:66px;object-fit:cover" alt="Image '+(i+1)+'" src="'+url+'"></a><small>'+Math.ceil(f.bytes/1024)+' KB</small>'+(records.includes(f.id)?'In use':this.viewer?'':button('Delete unused','cloud.removeImage('+i+')'))+'</div>'
       }).join(''))
       this.files=files
     }catch(e){alert(e.message)}
@@ -119,7 +133,7 @@ const cloud={
       const result=await this.request('/api/images',{method:'POST',headers:{'If-Match':this.revision},body:file})
       form.elements['Image link'].value=location.origin+result.url
       note.textContent='Uploaded. Save this record to attach the image.'
-      form.querySelector('img').src=result.url
+      form.querySelector('img').src=this.imageUrl(result.url)
     }catch(e){note.textContent=e.message}
     finally{input.disabled=saveButton.disabled=false}
   }
@@ -398,4 +412,58 @@ cloud.openStudio=function(){
     }catch(err){status.textContent=err.message;status.scrollIntoView({block:'nearest'})}
     finally{loading=file.disabled=skip.disabled=send.disabled=query.disabled=false;task.disabled=!photo}
   }
+}
+
+cloud.switcher=function(){
+  const b=this.business
+  return '<button aria-label="Switch business" onclick="cloud.teams()" style="max-width:clamp(95px,18vw,240px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#5836ca;background:#f1eeff">'+E(b.name)+' · '+b.role+' ▾</button>'
+}
+cloud.switch=async function(id){
+  await this.queue
+  if(this.failed)return this.recover()
+  history.replaceState(null,'',id?'/#business-'+id:'/')
+  location.reload()
+}
+cloud.teams=async function(){
+  await this.queue
+  if(this.failed)return this.recover()
+  try{
+    const {businesses,members}=await this.request('/api/businesses')
+    const active=businesses.find(b=>this.selection?b.id===this.selection:b.home)
+    const roles=role=>['Viewer','Editor'].map(r=>'<option '+(r===role?'selected':'')+'>'+r+'</option>').join('')
+    const action=(label,act,id,index='')=>'<button type="button" data-act="'+act+'" data-id="'+id+'" data-index="'+index+'">'+label+'</button>'
+    const row='<div class="row wrap" style="padding:12px 0;border-bottom:1px solid #e6e6ef;gap:10px">'
+    const list=businesses.map(b=>row+'<div style="overflow-wrap:anywhere"><b>'+E(b.name)+'</b><br><small>'+E(b.owner)+' · '+b.role+'</small></div><div class="flex wrap">'+
+      (!b.accepted?action('Accept','accept',b.id)+action('Decline','decline',b.id):
+        (b===active?'<span class="pill">Current</span>':action('Switch','switch',b.id))+(b.role!=='Owner'?action('Leave','leave',b.id):''))+'</div></div>').join('')
+    const team=active?.role==='Owner'?'<h3>Team · '+E(active.name)+'</h3><p>Invite an existing COMVAYU user. They can accept in Businesses and team. Viewers can read and export all business records. Editors can also change records, manage images and use AI.</p>'+
+      '<form id="inviteMember" class="flex wrap"><label>Employee username<input name="name" required maxlength="48" autocomplete="off"></label><label>Team role<select name="role">'+roles()+'</select></label><button class="primary">Invite</button></form>'+
+      members.map((m,i)=>m.business!==active.id?'':row+'<div><b>'+E(m.name)+'</b><br><small>'+(m.accepted?'Member':'Invitation pending')+'</small></div><div class="flex wrap"><select aria-label="Role for '+E(m.name)+'" data-member="'+i+'">'+roles(m.role)+'</select>'+action('Save role','role',active.id,i)+action(m.accepted?'Remove':'Cancel invite','remove',active.id,i)+'</div></div>').join(''):''
+    show('Businesses and team','<div id="businessPanel">'+list+
+      '<form id="newBusiness" class="flex wrap"><label>Business name<input required maxlength="60" name="name" placeholder="New business"></label><button class="primary">Create business</button></form><hr>'+team+'<p role="alert" style="color:#ad2445"></p></div>')
+    const panel=document.getElementById('businessPanel')
+    let busy=false
+    const submit=async data=>{
+      if(busy)return
+      busy=true
+      try{
+        const result=await this.request('/api/businesses',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+        if(data.action==='create')return this.switch(result.id)
+        if(data.action==='leave'&&active?.id===data.business)return this.switch('')
+        if(panel.isConnected&&modal.open)await this.teams()
+      }catch(e){panel.querySelector('[role=alert]').textContent=e.message}
+      finally{busy=false}
+    }
+    panel.onsubmit=e=>{
+      e.preventDefault()
+      submit({...Object.fromEntries(new FormData(e.target)),business:active?.id,action:e.target.id==='newBusiness'?'create':'invite'})
+    }
+    panel.onclick=e=>{
+      const {act,id,index}=e.target.dataset
+      if(!act||busy)return
+      if(act==='switch')return this.switch(businesses.find(b=>b.id===id).home?'':id)
+      if(['remove','leave','decline'].includes(act)&&!confirm('Confirm '+act+'?'))return
+      submit({action:act,business:id,name:members[index]?.name,role:panel.querySelector('[data-member="'+index+'"]')?.value})
+    }
+  }catch(e){alert(e.message)}
 }

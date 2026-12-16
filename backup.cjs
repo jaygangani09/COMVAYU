@@ -3,7 +3,7 @@ const path=require('node:path')
 const {createHash,randomUUID}=require('node:crypto')
 const {gzipSync,gunzipSync}=require('node:zlib')
 const root='comvayu/v1/'
-const tables=['cv_users','cv_images','cv_audit']
+const tables=['cv_users','cv_businesses','cv_members','cv_images','cv_audit']
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
 const objectPath=/^comvayu\/v1\/\d{13}-[a-f0-9-]{36}\/(manifest.json|[0-9]+\.gz|[a-f0-9]{64})$/
 function bucket(){
@@ -40,7 +40,7 @@ async function capture(pool,folder,store){
     for(const table of tables){
       let after=table==='cv_images'?'':'0'
       for(;;){
-        const {rows}=await client.query('SELECT id,row_to_json(t)::text AS record FROM '+table+' t WHERE id>$1 ORDER BY id LIMIT '+(table==='cv_users'?1:500),[after])
+        const {rows}=await client.query('SELECT id,row_to_json(t)::text AS record FROM '+table+' t WHERE id>$1 ORDER BY id LIMIT '+(['cv_users','cv_businesses'].includes(table)?1:500),[after])
         if(!rows.length)break
         const chunk=await write(manifest.chunks.length+'.gz',gzipSync('['+rows.map(r=>r.record).join(',')+']'))
         manifest.chunks.push({...chunk,table,count:rows.length})
@@ -71,7 +71,7 @@ async function restore(pool,folder,store,prefix){
   }
   try{
     await client.query('BEGIN')
-    await client.query('LOCK TABLE cv_users,cv_images,cv_audit IN ACCESS EXCLUSIVE MODE')
+    await client.query('LOCK TABLE cv_users,cv_businesses,cv_members,cv_images,cv_audit IN ACCESS EXCLUSIVE MODE')
     for(const table of tables){
       if((await client.query('SELECT 1 FROM '+table+' LIMIT 1')).rowCount)throw Error('Recovery database must be empty')
     }
@@ -88,7 +88,7 @@ async function restore(pool,folder,store,prefix){
       await fs.writeFile(path.join(folder,image.name),await read(image),{flag:'wx',mode:0o600})
     }
     if(ids.size)throw Error('Missing images')
-    for(const t of ['cv_users','cv_audit'])await client.query("SELECT setval(pg_get_serial_sequence('"+t+"','id'),coalesce(max(id),0)+1,false) FROM "+t)
+    for(const t of ['cv_users','cv_businesses','cv_members','cv_audit'])await client.query("SELECT setval(pg_get_serial_sequence('"+t+"','id'),coalesce(max(id),0)+1,false) FROM "+t)
     await client.query('UPDATE cv_users SET session_version=session_version+1')
     await client.query('ALTER TABLE cv_users ENABLE TRIGGER cv_account_activity')
     await client.query('ALTER TABLE cv_images ENABLE TRIGGER cv_image_activity')
