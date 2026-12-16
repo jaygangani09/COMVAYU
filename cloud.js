@@ -497,7 +497,7 @@ cloud.billing=async function(cycle='monthly'){
       (s?.checkout?'<a target="_blank" rel="noopener" href="'+E(s.checkout)+'">Resume checkout</a> ':'')+
       (s?.managed&&!s.stopping?'<button data-cancel>Cancel subscription</button>':'')+
       metrics+'<p>Seats include pending invites per business. Account restrictions may lower AI limits.</p><hr>'+
-      '<label>Billing cycle<select id="cycle"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>'+offers+
+      '<label>Billing cycle<select id="cycle" aria-label="Billing cycle"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>'+offers+
       '<h3>Invoices and payments</h3>'+(payments||'<p>No payments recorded.</p>')+
       '<h3>Subscription history</h3>'+data.history.map(h=>'<p>'+date(h.created)+' · '+E(h.plan)+' · '+E(h.cycle)+' · '+E(h.status)+'</p>').join('')+
       '<p role="alert"></p><button data-refresh>Refresh billing</button></div>')

@@ -32,7 +32,10 @@ test('private cloud storage survives restart and separates accounts',async t=>{
    if(url.endsWith('/invoices/inv_mock'))return Response.json({id:'inv_mock',short_url:'https://rzp.io/invoice'})
    throw Error('Unexpected provider endpoint')
  }
- try{await start()}finally{global.fetch=realFetch}
+ try{await start()}finally{
+   global.fetch=realFetch
+   delete process.env.RAZORPAY_MODE
+ }
  t.after(async()=>{if(server.listening)await stop();fs.rmSync(dir,{recursive:true})})
  await call('/health',200)
  const login={name:'a'+Date.now(),password:'test-password-long',invite:'invite'}
@@ -194,6 +197,8 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const {Pool}=require('pg')
  const backup=require('./backup.cjs')
  const source=new Pool({connectionString:process.env.TEST_DATABASE_URL})
+ await source.query("UPDATE cv_subscriptions SET expires=now()-interval '1 day' WHERE provider='sub_mock'")
+ assert.equal((await (await call('/api/billing',200,fresh)).json()).plan,'Free')
  const store=new Map()
  const adapter={list:async()=>[...store.keys()],get:async k=>store.get(k),put:async(k,v)=>store.set(k,v),remove:async k=>store.delete(k)}
  const recovery=new URL(process.env.TEST_DATABASE_URL)

@@ -203,3 +203,28 @@ Open the business you own, enter an existing active seller username, choose a ro
 Account credentials, security and sessions remain personal. Storage limits are shared across an owner's businesses. Access changes apply on the next request. Reload an open tab to refresh its controls. Removing a member cannot recall data already downloaded.
 
 Backups include cv_businesses and cv_members. Use the new server schema for recovery. Existing private images and original workspace records remain in place.
+
+## Phase 13 — Billing and usage
+
+Open Account → Billing and usage for your personal seller account. Shared workspaces consume the business owner's allowances. Super Admin → Users → Billing grants a manual term or extends the current manual term. Free revokes manual paid access immediately. Legacy profile labels remain separate. Manual grants never create payments or invoices.
+
+Plan | Text/hour | AI images/day | Private images (MB) | Businesses | Seats
+---|---:|---:|---:|---:|---:
+Free | 30 | 5 | 50 | 2 | 2
+Basic | 60 | 10 | 100 | 4 | 5
+Pro | 150 | 25 | 200 | 10 | 15
+Enterprise | 300 | 50 | 400 | 30 | 50
+
+Each business membership or pending invitation reserves a seat. The primary business counts as one. Lower account-specific AI caps still apply. At expiry access falls back to Free. Existing data and memberships are preserved. Further additions exceeding limits are blocked. Monitor total disk usage before selling storage.
+
+### Razorpay configuration
+
+Leave RAZORPAY_MODE unset for manual billing. Use an isolated staging database with mode test and matching test keys before enabling live. Never use test keys on production. Use separate secrets for each environment.
+
+- Store RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET and RAZORPAY_WEBHOOK_SECRET in Railway.
+- Set RAZORPAY_PLAN_BASIC_MONTHLY, RAZORPAY_PLAN_BASIC_YEARLY and equivalent PRO and ENTERPRISE variables to matching Razorpay plan IDs. Use INR, interval 1, with monthly or yearly period. Each configured price is fetched from Razorpay and checked again on subscription creation.
+- Register HTTPS POST /api/razorpay/webhook with the same webhook secret. Subscribe to all subscription events including subscription.charged, pending, halted, cancelled, completed, paused and resumed. Check signed deliveries, charge amounts, cancellation and hosted invoices in staging.
+- Set RAZORPAY_MODE to live only after merchant activation, price review and end-to-end validation. Hosted checkout requests up to 120 monthly or 10 annual payments. The seller must authorize payment. Manual grants and new purchases are blocked during an open provider subscription. Cancel renewal first.
+- Entitlement extends only on a matching captured subscription charge. Check provider delivery logs for missing events and reconcile refunds, disputes or mismatches manually. History lists captured payments and links to provider invoices when available. No local tax invoices are issued.
+
+Provider documentation: [Subscriptions](https://razorpay.com/docs/api/payments/subscriptions/create-subscription/) and [webhook validation](https://razorpay.com/docs/webhooks/validate-test/).
