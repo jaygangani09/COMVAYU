@@ -277,3 +277,15 @@ Use a private spreadsheet with trusted editors. Download the connector, paste in
 ### Make or Zapier
 
 Use an HTTP request action with a secure Bearer credential and GET one of the read URLs. Iterate over items and follow pagination. For incoming orders use a dedicated orders:import key and POST the example structure. Keep secrets out of workflow logs. These are HTTP workflows configured in the external service. No workflows are enabled automatically.
+
+## Phase 18 — Branding and business domains
+
+Owners can open Account → Branding and domain on the main site. Set a display name, sign-in tagline, dark accent and optional PNG or JPEG logo (up to 2 MB). The browser fits it onto a 192 px square. Team members see the business theme when they open the workspace. Restore defaults clears the theme without changing DNS.
+
+1. Request a dedicated hostname such as shop.example.com. Add the displayed _comvayu TXT record at your DNS provider, retain it and select Verify DNS.
+2. The platform operator attaches the hostname to the COMVAYU service on Railway, targeting port 8080. Add the separate CNAME and TXT records Railway provides and check HTTPS readiness. See [Railway public networking](https://docs.railway.com/networking/public-networking).
+3. In Super Admin → Settings → Business domains, check the business owner and approve the verified hostname. The app rechecks TXT before approval and periodically afterwards. Access pauses if the last successful check is more than 48 hours old.
+4. Members sign in to the main site, choose the business and use Account → Get portal code. Enter that single-use code on the verified site within two minutes. Passwords, personal settings, team management, notifications, billing, integrations and administration stay on the main site.
+5. To disconnect, disable the domain in Super Admin or remove it from business settings, then detach the hostname in Railway and clean up DNS. Changes invalidate the domain sessions. Database recovery clears approval and DNS verification.
+
+No automated domain registration or DNS purchases. The main site keeps platform branding for account sign-in, installation and platform emails.

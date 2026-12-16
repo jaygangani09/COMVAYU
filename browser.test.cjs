@@ -334,7 +334,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await click('Branding and domain')
   p.once('dialog',d=>d.accept())
   await click('Restore defaults')
-  await p.locator('.brand svg').waitFor()
+  await p.locator('.brand > svg').waitFor()
   await click('Account and sign out')
   await click('API and integrations')
   await field('Key name').fill('Mobile inventory')
