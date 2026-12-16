@@ -6,7 +6,8 @@
 <nav aria-label="Admin sections"><button id="overview" class="on" aria-current="page" aria-controls="cards">Overview</button><button id="users" aria-controls="directory">Users</button></nav>
 <p id="notice" role="status"></p><p role="alert" id="message"></p><div class="cards" id="cards"></div>
 <article id="directory" hidden><div class="row"><h2>Seller directory</h2><div class="row"><input aria-label="Search sellers" id="search" placeholder="Search usernames"><select id="status" aria-label="Account status"><option value="">All statuses</option><option>Enabled</option><option>Suspended</option></select></div></div>
-<div class="scroll"><table><thead><tr><th>Seller ID</th><th>Status</th><th>Last login · IST</th><th>AI · 30 days</th><th>Access</th></tr></thead><tbody id="rows"></tbody></table></div></article></main>
+<div class="scroll"><table><thead><tr><th>Seller ID</th><th>Status</th><th>Last login · IST</th><th>AI · 30 days</th><th>Access</th><th>History</th></tr></thead><tbody id="rows"></tbody></table></div></article></main>
+<dialog id="history" aria-labelledby="historyTitle"><div class="row"><h2 id="historyTitle"></h2><button id="closeHistory">Close</button></div><p>Latest 100 events · IST</p><div id="entries" role="status"></div></dialog>
 <dialog id="createSeller"><h2>Add Seller</h2><p>This seller will be assigned to you and can sign in immediately.</p>
 <form id="sellerForm">
 <label>Seller ID<input name="name" autocomplete="off" minlength="3" maxlength="48" pattern="[a-zA-Z0-9._\-]{3,48}" required></label>

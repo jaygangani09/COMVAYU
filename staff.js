@@ -14,8 +14,8 @@ function showError(error){get('message').textContent=error.message}
 function render(){
   const search=get('search').value.trim().toLowerCase()
   const matches=accounts.filter(a=>a.name.includes(search)&&(!get('status').value||get('status').value===(a.suspended?'Suspended':'Enabled')))
-  get('rows').innerHTML=matches.map(a=>'<tr><td><b>'+escapeText(a.name)+'</b><small>'+(a.own?'Created by you':'Assigned to you')+'</small></td><td><span class="tag '+(a.suspended?'warn':'')+'">'+(a.suspended?'Suspended':'Enabled')+'</span></td><td>'+(a.lastLogin?new Date(a.lastLogin).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}):'—')+'</td><td>'+a.requests+'</td><td>'+(writable&&(!a.suspended||a.reversible)?'<button data-id="'+a.id+'">'+(a.suspended?'Activate':'Deactivate')+'</button>':'—')+'</td></tr>').join('')||
-    '<tr><td colspan="5">'+(accounts.length?'No matching sellers.':'No sellers to display.')+'</td></tr>'
+  get('rows').innerHTML=matches.map(a=>'<tr><td><b>'+escapeText(a.name)+'</b><small>'+(a.own?'Created by you':'Assigned to you')+'</small></td><td><span class="tag '+(a.suspended?'warn':'')+'">'+(a.suspended?'Suspended':'Enabled')+'</span></td><td>'+(a.lastLogin?new Date(a.lastLogin).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}):'—')+'</td><td>'+a.requests+'</td><td>'+(writable&&(!a.suspended||a.reversible)?'<button data-id="'+a.id+'">'+(a.suspended?'Activate':'Deactivate')+'</button>':'—')+'</td><td>'+(writable?'<button data-history="'+a.id+'">View activity</button>':'—')+'</td></tr>').join('')||
+    '<tr><td colspan="6">'+(accounts.length?'No matching sellers.':'No sellers to display.')+'</td></tr>'
 }
 function selectSection(section){
   for(const key of ['overview','users']){
@@ -76,7 +76,29 @@ form.onsubmit=async e=>{
 get('search').oninput=render
 get('status').onchange=render
 get('refresh').onclick=refresh
+const historyDialog=get('history')
+get('closeHistory').onclick=()=>historyDialog.close()
+let historySeller
+historyDialog.onclose=()=>{historySeller=null;get('entries').replaceChildren()}
+async function updateHistory(){
+  const seller=historySeller
+  if(!seller||document.hidden)return
+  try{
+    const {events}=await request('api/seller-history',{target:seller.id})
+    if(historySeller!==seller)return
+    get('entries').innerHTML=events.map(e=>'<div class="line">'+escapeText(e.event)+'<small>'+new Date(e.occurred).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+'</small></div>').join('')||'No recorded activity.'
+  }catch(err){if(historySeller===seller)get('entries').textContent=err.message}
+}
+setInterval(updateHistory,10000)
 get('rows').onclick=async e=>{
+  if(e.target.dataset.history){
+    historySeller=accounts.find(x=>x.id===e.target.dataset.history)
+    if(!historySeller)return
+    get('historyTitle').textContent=historySeller.name+' · Seller activity'
+    get('entries').textContent='Loading…'
+    historyDialog.showModal()
+    return updateHistory()
+  }
   const a=accounts.find(x=>x.id===e.target.dataset.id)
   if(!a||!confirm((a.suspended?'Activate ':'Deactivate ')+a.name+'? Existing sessions will end.'))return
   e.target.disabled=true

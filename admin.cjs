@@ -207,6 +207,19 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     }
     if(endpoint==='GET /admin/app.js')return send(read(master?'admin.js':'staff.js'),'text/javascript; charset=utf-8')
     if(!master){
+      if(endpoint==='POST /admin/api/seller-history'){
+        const {target}=await body(req,1024)||{}
+        check(me.role==='Admin'&&typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target)&&target!==root,403,'Action unavailable.')
+        const rows=await sql(`SELECT a.event,a.occurred FROM cv_users u
+          LEFT JOIN cv_audit a ON a.owner=u.id
+          WHERE u.id=$1 AND u.access_policy->>'manager'=$2 AND u.access_policy->>'createdBy'=$2
+          AND NOT coalesce((u.access_policy->>'staff')::boolean,false)
+          AND NOT coalesce((u.access_policy->>'auditor')::boolean,false)
+          AND NOT coalesce((u.access_policy->>'archived')::boolean,false)
+          ORDER BY a.id DESC LIMIT 100`,target,id)
+        check(rows.rows.length,403,'Action unavailable.')
+        return send({events:rows.rows.filter(e=>e.event)})
+      }
       if(endpoint==='GET /admin/api/overview'){
         const users=await sql(`SELECT u.id,u.name,coalesce((u.access_policy->>'suspended')::boolean,false) AS suspended,
           u.access_policy->>'pausedBy'=$1 AS reversible,coalesce(u.access_policy->>'createdBy'=$1,false) AS own,
@@ -254,9 +267,18 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
       return send({ok:true})
     }
 
-    async function recentEvents(){
-      const events=await sql('SELECT u.name,a.event,a.occurred FROM cv_audit a JOIN cv_users u ON u.id=a.owner ORDER BY a.id DESC LIMIT 100')
+    async function recentEvents(creator=''){
+      const events=await sql(`SELECT u.name,a.event,a.occurred,c.name AS creator
+        FROM cv_audit a JOIN cv_users u ON u.id=a.owner
+        LEFT JOIN cv_users c ON c.id::text=u.access_policy->>'createdBy'
+        WHERE $1::text='' OR u.id::text=$1 OR c.id::text=$1
+        ORDER BY a.id DESC LIMIT 100`,creator)
       return events.rows.map(e=>e.name===internal?{...e,name:reserved}:e)
+    }
+    if(endpoint==='POST /admin/api/events'){
+      const {creator}=await body(req,1024)||{}
+      check(typeof creator==='string'&&/^[1-9]\d{0,17}$/.test(creator),400,'Invalid admin.')
+      return send({events:await recentEvents(creator)})
     }
     if(endpoint==='GET /admin/api/events')return send({events:await recentEvents()})
     if(endpoint==='GET /admin/api/overview'){

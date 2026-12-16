@@ -16,8 +16,8 @@ async function api(url,body){
 function table(head,body){
   return '<div class="scroll"><table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'
 }
-function activity(limit){
-  return '<article id="recentEvents"><h2>Recent activity</h2>'+table(['Account','Event','Time · IST'],state.events.slice(0,limit).map(e=>'<tr><td>'+escapeText(e.name)+'</td><td>'+escapeText(e.event)+'</td><td>'+when(e.occurred)+'</td></tr>').join(''))+'</article>'
+function activity(limit,events=state.events){
+  return '<article id="recentEvents"><h2>Recent activity</h2>'+table(['Account','Created by','Event','Time · IST'],events.slice(0,limit).map(e=>'<tr><td>'+escapeText(e.name)+'</td><td>'+escapeText(e.creator||'—')+'</td><td>'+escapeText(e.event)+'</td><td>'+when(e.occurred)+'</td></tr>').join(''))+'</article>'
 }
 function usersImageCount(){return state.users.reduce((n,u)=>n+u.generatedImages,0)}
 function system(){
@@ -144,7 +144,10 @@ function render(){
     el('roleFilter').onchange=e=>{roleFilter=e.target.value;el('directory').innerHTML=listing()}
     el('search').value=search
     el('search').oninput=e=>{search=e.target.value;el('directory').innerHTML=listing()}
-  }else if(page===2)el('content').innerHTML=activity(100)
+  }else if(page===2){
+    el('content').innerHTML='<label>Activity by admin<select id="eventAdmin"><option value="">All accounts</option>'+state.users.filter(u=>u.role==='Admin').map(u=>'<option value="'+u.id+'">'+escapeText(u.name)+' and their sellers</option>').join('')+'</select></label>'+activity(100)
+    el('eventAdmin').onchange=()=>updateEvents(true)
+  }
   else if(page===3)el('content').innerHTML=system()
   else if(admin){
     const s=state.settings
@@ -214,18 +217,23 @@ setTimeout(()=>location.replace('/super-admin'),1800000)
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 loadState()
 
-let polling=false
-setInterval(async()=>{
+let lastFeed
+async function updateEvents(changed=false){
   const feed=el('recentEvents')
-  if(!feed||document.hidden||polling)return
-  polling=true
+  if(!feed||document.hidden||(!changed&&lastFeed===feed))return
+  if(changed)feed.innerHTML='<h2>Loading activity…</h2>'
+  const creator=el('eventAdmin')?.value
+  const ticket={}
+  feed.ticket=ticket
+  lastFeed=feed
   try{
-    const {events}=await api('api/events')
-    if(feed.isConnected){
-      state.events=events
-      feed.outerHTML=activity(page===2?100:6)
+    const {events}=await api('api/events',creator?{creator}:undefined)
+    if(feed.isConnected&&feed.ticket===ticket){
+      if(!creator)state.events=events
+      feed.outerHTML=activity(page===2?100:6,events)
     }
   }catch{
-    if(feed.isConnected)feed.querySelector('h2').textContent='Recent activity · reconnecting…'
-  }finally{polling=false}
-},10000)
+    if(feed.isConnected&&feed.ticket===ticket)feed.querySelector('h2').textContent='Recent activity · reconnecting…'
+  }finally{if(feed.ticket===ticket&&lastFeed===feed)lastFeed=null}
+}
+setInterval(updateEvents,10000)
