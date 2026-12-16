@@ -189,3 +189,17 @@ In /super-admin choose Add Admin. Enter a username and a matching password twice
 Users → Monitor shows the most recent 100 events, last sign-in and activity, AI totals and image storage. Sign out all sessions revokes access tokens without changing the password. The CSV export includes the filtered directory and excludes passwords and setup codes.
 
 Deactivate blocks sign-in and keeps assignments. Activate restores sign-in. Remove archives the account, reserves the username, ends existing sessions, invalidates setup codes and clears assignments without deleting business records. Select Removed in the status filter to restore. Restored accounts require Activate or a new setup code. The Super Admin account is protected from these operations.
+
+## Phase 12 — Businesses and team
+
+In the hosted seller dashboard, use the business name in the top bar or open Account → Businesses and team. My business keeps existing data and marketplace synchronization. Create another business to start with empty records. Switching waits for queued saves and reloads the selected business in this tab.
+
+Open the business you own, enter an existing active seller username, choose a role and click Invite. Invitations are delivered in the app. The recipient opens Businesses and team, accepts and selects Switch. Pending invitations stay available until accepted, declined or cancelled.
+
+- Owners manage invitations, change roles and remove members.
+- Editors can read and export all business records, update them, manage private images and use AI against the owner's allowance.
+- Viewers can read and export all business records and view images. They cannot save changes, manage uploads or use business AI.
+
+Account credentials, security and sessions remain personal. Storage limits are shared across an owner's businesses. Access changes apply on the next request. Reload an open tab to refresh its controls. Removing a member cannot recall data already downloaded.
+
+Backups include cv_businesses and cv_members. Use the new server schema for recovery. Existing private images and original workspace records remain in place.

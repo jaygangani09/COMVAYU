@@ -21,6 +21,10 @@ const cloud={
     this.business=state.business||{name:'My business',role:'Owner',owner:state.name}
     this.viewer=this.business.role==='Viewer'
     if(this.viewer)this.original=JSON.stringify(state.data||{1:[],2:[],3:[],4:[],6:[],7:[],history:[]})
+    this.request('/api/businesses').then(({businesses})=>{
+      this.invitations=businesses.filter(b=>!b.accepted).length
+      this.update()
+    }).catch(()=>{})
     this.markets=state.marketplaces
     this.syncError=state.syncError
     this.name=state.name
@@ -28,6 +32,8 @@ const cloud={
     return state.data||{1:[],2:[],3:[],4:[],6:[],7:[],history:[]}
   },
   update(){
+    const badge=document.getElementById('invitationCount')
+    if(badge)badge.textContent=this.invitations?' · '+this.invitations+' pending':''
     const label=document.querySelector('#sync')
     if(label)label.textContent=this.failed?'Unsaved':this.pending?'Saving…':'Saved'
   },
@@ -51,7 +57,7 @@ const cloud={
   },
   account(){
     if(this.failed)return this.recover()
-    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+button('Businesses and team','cloud.teams()')+'<br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p><br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Security and activity','cloud.security()')+'<br>'+button('Sign out','cloud.logout()'))
+    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+button('Businesses and team','cloud.teams()')+'<br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+(this.viewer?'':'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p>')+'<br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Security and activity','cloud.security()')+'<br>'+button('Sign out','cloud.logout()'))
   },
   async security(){
     await this.queue
@@ -416,7 +422,7 @@ cloud.openStudio=function(){
 
 cloud.switcher=function(){
   const b=this.business
-  return '<button aria-label="Switch business" onclick="cloud.teams()" style="max-width:clamp(95px,18vw,240px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#5836ca;background:#f1eeff">'+E(b.name)+' · '+b.role+' ▾</button>'
+  return '<button aria-label="Switch business" onclick="cloud.teams()" style="max-width:clamp(95px,18vw,240px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#5836ca;background:#f1eeff">'+E(b.name)+' · '+b.role+'<span id="invitationCount"></span> ▾</button>'
 }
 cloud.switch=async function(id){
   await this.queue
@@ -429,6 +435,8 @@ cloud.teams=async function(){
   if(this.failed)return this.recover()
   try{
     const {businesses,members}=await this.request('/api/businesses')
+    this.invitations=businesses.filter(b=>!b.accepted).length
+    this.update()
     const active=businesses.find(b=>this.selection?b.id===this.selection:b.home)
     const roles=role=>['Viewer','Editor'].map(r=>'<option '+(r===role?'selected':'')+'>'+r+'</option>').join('')
     const action=(label,act,id,index='')=>'<button type="button" data-act="'+act+'" data-id="'+id+'" data-index="'+index+'">'+label+'</button>'
