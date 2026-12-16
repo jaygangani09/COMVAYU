@@ -83,22 +83,46 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     })
     return {panel:p.staff?'/admin':'/'}
   }
+  async function adminPassword(password){
+    check(typeof password==='string'&&password.length>=12&&password.length<=256&&password.trim(),400,'Use a password of 12–256 characters.')
+    const salt=token()
+    return {salt,digest:await secretDigest(password,salt)}
+  }
   async function manage(data,id){
     const {action,target}=data||{}
     if(action==='create'){
       const name=String(data.name||'').trim().toLowerCase()
       check(/^[a-z0-9._-]{3,48}$/.test(name)&&name!==reserved&&['Admin','Seller'].includes(data.role),400,'Check username and role.')
-      const {code,setup}=setupCode()
-      const policy={staff:data.role==='Admin',pending:true,suspended:true,setup}
+      const direct=Object.hasOwn(data,'password')
+      check(!direct||data.role==='Admin',400,'Direct password setup is for admins only.')
+      const {code,setup}=direct?{}:setupCode()
+      const {salt,digest}=direct?await adminPassword(data.password):{salt:token(),digest:Buffer.from(token())}
+      const policy={staff:data.role==='Admin',pending:!direct,suspended:!direct,setup}
       const result=await one(`WITH created AS (
         INSERT INTO cv_users(name,salt,digest,revision,access_policy) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT DO NOTHING RETURNING id)
         INSERT INTO cv_audit(owner,event) SELECT $6,$7 FROM created RETURNING id`,
-        name,token(),Buffer.from(token()),token(),JSON.stringify(policy),id,'Created '+data.role+' · '+name)
+        name,salt,digest,token(),JSON.stringify(policy),id,'Created '+data.role+' · '+name)
       check(result,409,'Username already registered, including removed accounts.')
+      if(direct)await redis.del('cv:admin-attempts:cv_staff:'+name)
       return {code,name}
     }
     check(typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target)&&target!==root,403,'Protected account.')
+    if(action==='setPassword'){
+      const {salt,digest}=await adminPassword(data.password)
+      const name=await locked(target,async(_,query)=>{
+        const result=await query(`UPDATE cv_users SET salt=$1,digest=$2,session_version=session_version+1,
+          access_policy=(access_policy-'pending'-'setup')||'{"suspended":false}'::jsonb
+          WHERE id=$3 AND name<>$4 AND access_policy @> '{"pending":true,"staff":true}'::jsonb
+          AND NOT coalesce((access_policy->>'archived')::boolean,false) RETURNING name`,salt,digest,target,internal)
+        check(result.rowCount,409,'Only pending admin accounts can be activated this way. Refresh the directory.')
+        const username=result.rows[0].name
+        await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Completed admin setup · '+username,target,'Admin password set and account activated')
+        return username
+      })
+      await redis.del('cv:admin-attempts:cv_staff:'+name)
+      return {name}
+    }
     return locked(target,async(_,query)=>{
       const row=(await query('SELECT name,access_policy FROM cv_users WHERE id=$1',target)).rows[0]
       check(row&&row.name!==internal,404,'Account unavailable.')

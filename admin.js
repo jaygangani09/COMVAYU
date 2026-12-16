@@ -35,7 +35,7 @@ function listing(){
   return table(['Account','Role','Status','Actions','Assigned to','Last login · IST','AI · 30 days','Storage'],users.map(u=>{
     const action=(key,label)=>'<button data-user="'+u.id+'" data-action="'+key+'">'+label+'</button>'
     const buttons=u.role==='Super Admin'?'Protected':action('monitor','Monitor')+(u.archived?action('restore','Restore'):
-      (u.pending?action('reissue','New code'):'<button data-edit="'+u.id+'">Manage</button>'+action(u.suspended?'activate':'deactivate',u.suspended?'Activate':'Deactivate'))+action('remove','Remove'))
+      (u.pending?(u.role==='Admin'?action('setPassword','Set password'):'')+action('reissue','New code'):'<button data-edit="'+u.id+'">Manage</button>'+action(u.suspended?'activate':'deactivate',u.suspended?'Activate':'Deactivate'))+action('remove','Remove'))
     return '<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+badge(statusOf(u),!u.suspended)+'</td><td class="actions">'+buttons+'</td><td>'+(u.role==='Seller'?escapeText(managers.get(u.manager)||'Unassigned'):'—')+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+mb(u.bytes)+'</td></tr>'
   }).join(''))
 }
@@ -43,18 +43,48 @@ function setupDetails(result,pop){
   pop.innerHTML='<h2>Account ready for setup</h2><p>Send these details privately. The code works once and expires in 24 hours.</p><label>Setup page<input readonly value="'+escapeText(location.origin+'/activate')+'"></label><label>Username<input readonly value="'+escapeText(result.name)+'"></label><label>Setup code<input readonly value="'+escapeText(result.code)+'"></label><button id="done">Done</button>'
   el('done').onclick=()=>pop.close()
 }
+function passwordFields(){
+  return '<div id="passwordFields"><label>Password<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label><label>Confirm password<input name="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label><p>Use 12–256 characters. The admin can sign in immediately at /admin.</p></div>'
+}
+function checkedPassword(f){
+  const value=f.get('password')
+  if(!value?.trim())throw Error('Enter a password.')
+  if(value!==f.get('confirmPassword'))throw Error('Passwords do not match.')
+  return value
+}
+function passwordSuccess(result,pop){
+  pop.innerHTML='<h2>Admin enabled</h2><p><b>'+escapeText(result.name)+'</b> can now sign in at /admin with the password you set.</p><button id="done">Done</button>'
+  el('done').onclick=()=>pop.close()
+}
 function addAccount(role){
-  dialog('Add '+role,'<label>Username<input name="name" required minlength="3" maxlength="48" autocomplete="off"></label><p>Create a pending '+role+' account. The recipient chooses their password using a private setup code.</p>','Create account',async(f,pop)=>{
-    const result=await api('api/manage',{action:'create',name:f.get('name'),role})
+  const setup=role==='Admin'?'<label><input type="checkbox" name="useCode"> Use a one-time setup code instead</label>'+passwordFields():'<p>The seller chooses a password using a private setup code.</p>'
+  dialog('Add '+role,'<label>Username<input name="name" required minlength="3" maxlength="48" autocomplete="off"></label>'+setup,'Create account',async(f,pop)=>{
+    const direct=role==='Admin'&&!f.has('useCode')
+    const result=await api('api/manage',{action:'create',name:f.get('name'),role,password:direct?checkedPassword(f):undefined})
     page=1
     search=result.name
     statusFilter=roleFilter=''
-    setupDetails(result,pop)
+    if(direct)passwordSuccess(result,pop)
+    else setupDetails(result,pop)
   })
+  if(role==='Admin')el('popup').querySelector('[name=useCode]').onchange=e=>{
+    const box=el('passwordFields')
+    box.hidden=e.target.checked
+    for(const field of box.querySelectorAll('input')){
+      field.disabled=box.hidden
+      if(box.hidden)field.value=''
+    }
+  }
 }
 async function accountAction(u,action){
   if(!u||!admin)return
   const pop=el('popup')
+  if(action==='setPassword'){
+    return dialog('Set password for '+u.name,passwordFields()+'<p>Saving invalidates the previous setup code.</p>','Set password and activate',async(f,pop)=>{
+      const result=await api('api/manage',{action,target:u.id,password:checkedPassword(f)})
+      passwordSuccess(result,pop)
+    })
+  }
   if(action==='monitor'){
     const result=await api('api/manage',{action,target:u.id})
     const assigned=state.users.filter(x=>x.manager===u.id).map(x=>x.name)

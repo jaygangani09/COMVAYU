@@ -184,7 +184,7 @@ In the owner dashboard, open Users → Manage on a registered account, select Ad
 
 ## Super Admin account operations
 
-In /super-admin choose Add Admin or Add Seller. This creates a pending account with a reserved username. Share the /activate page, username and single-use code privately with the recipient. Codes expire after 24 hours. New code invalidates the prior code. Setup sends the recipient to the appropriate sign-in page. Public invitation registration is separate from direct provisioning.
+In /super-admin choose Add Admin. Enter a username and a matching password twice (12–256 characters) to enable immediate sign-in at /admin. For an existing pending admin use Users → Set password → Set password and activate. This invalidates previous setup codes. Existing active accounts and Super Admin credentials are unaffected. Choosing the one-time setup code option or Add Seller creates a pending account with a reserved username. Share the /activate page, username and single-use code privately with the recipient. Codes expire after 24 hours. New code invalidates the prior code. Setup sends the recipient to the appropriate sign-in page. Public invitation registration is separate from direct provisioning.
 
 Users → Monitor shows the most recent 100 events, last sign-in and activity, AI totals and image storage. Sign out all sessions revokes access tokens without changing the password. The CSV export includes the filtered directory and excludes passwords and setup codes.
 
