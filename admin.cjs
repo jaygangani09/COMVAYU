@@ -213,10 +213,11 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
           max(a.occurred) FILTER (WHERE a.event='Signed in') AS "lastLogin",
           count(*) FILTER (WHERE a.event LIKE 'AI request completed%' AND a.occurred>=now()-interval '30 days')::int AS requests
           FROM cv_users u LEFT JOIN cv_audit a ON a.owner=u.id
-          WHERE u.access_policy->>'manager'=$1 AND u.id<>$2 AND u.name<>$3
+          WHERE u.access_policy->>'manager'=$1 AND ($4::boolean OR u.access_policy->>'createdBy'=$1)
+            AND NOT coalesce((u.access_policy->>'archived')::boolean,false) AND u.id<>$2 AND u.name<>$3
             AND NOT coalesce((u.access_policy->>'staff')::boolean,false)
             AND NOT coalesce((u.access_policy->>'auditor')::boolean,false)
-          GROUP BY u.id ORDER BY u.name`,id,root,internal)
+          GROUP BY u.id ORDER BY u.name`,id,root,internal,me.role==='Auditor')
         const cfg=await settings()
         return send({name:me.name,writable:me.role==='Admin',canCreate:me.role==='Admin'&&cfg.registration&&!cfg.maintenance,users:users.rows})
       }
@@ -245,7 +246,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
       check(typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target)&&target!==root&&target!==id&&typeof suspended==='boolean',403,'Action unavailable.')
       await locked(target,async(current,query)=>{
         const u=(await query('SELECT id,name,access_policy FROM cv_users WHERE id=$1',target)).rows[0]
-        check(u&&u.name!==internal&&profile(u).role==='Seller'&&u.access_policy?.manager===id,403,'Action unavailable.')
+        check(u&&u.name!==internal&&profile(u).role==='Seller'&&u.access_policy?.manager===id&&u.access_policy.createdBy===id&&!u.access_policy.archived,403,'Action unavailable.')
         check(profile(u).suspended!==suspended&&(suspended||u.access_policy.pausedBy===id),409,'Refresh the seller list.')
         await query('UPDATE cv_users SET access_policy=access_policy||$1::jsonb,session_version=session_version+1 WHERE id=$2',JSON.stringify({suspended,pausedBy:suspended?id:null}),target)
         await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Seller '+u.name+(suspended?' suspended':' reactivated'),target,'Administrator updated account access')

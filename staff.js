@@ -15,7 +15,7 @@ function render(){
   const search=get('search').value.trim().toLowerCase()
   const matches=accounts.filter(a=>a.name.includes(search)&&(!get('status').value||get('status').value===(a.suspended?'Suspended':'Enabled')))
   get('rows').innerHTML=matches.map(a=>'<tr><td><b>'+escapeText(a.name)+'</b><small>'+(a.own?'Created by you':'Assigned to you')+'</small></td><td><span class="tag '+(a.suspended?'warn':'')+'">'+(a.suspended?'Suspended':'Enabled')+'</span></td><td>'+(a.lastLogin?new Date(a.lastLogin).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}):'—')+'</td><td>'+a.requests+'</td><td>'+(writable&&(!a.suspended||a.reversible)?'<button data-id="'+a.id+'">'+(a.suspended?'Activate':'Deactivate')+'</button>':'—')+'</td></tr>').join('')||
-    '<tr><td colspan="5">'+(accounts.length?'No matching sellers.':'No sellers assigned yet.')+'</td></tr>'
+    '<tr><td colspan="5">'+(accounts.length?'No matching sellers.':'No sellers to display.')+'</td></tr>'
 }
 function selectSection(section){
   for(const key of ['overview','users']){
@@ -38,7 +38,7 @@ async function refresh(){
     accounts=data.users;writable=data.writable
     get('identity').textContent=data.name
     const suspended=accounts.filter(a=>a.suspended).length
-    const metrics=[['Assigned sellers',accounts.length],['Enabled',accounts.length-suspended],['Suspended',suspended],['AI completions · 30 days',accounts.reduce((sum,x)=>sum+x.requests,0)]]
+    const metrics=[[writable?'Sellers you created':'Assigned sellers',accounts.length],['Enabled',accounts.length-suspended],['Suspended',suspended],['AI completions · 30 days',accounts.reduce((sum,x)=>sum+x.requests,0)]]
     get('cards').innerHTML=metrics.map(([title,n])=>'<article>'+title+'<b>'+n+'</b></article>').join('')
     render()
   }catch(e){showError(e)}

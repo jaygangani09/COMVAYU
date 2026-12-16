@@ -122,17 +122,17 @@ test('admin separation, account permissions, invitations, maintenance and browse
   const assigned={...policy,role:'Seller',manager:staffId}
   await call('/super-admin/api/account',200,admin,assigned)
   const list=await (await call('/admin/api/overview',200,staff)).json()
-  assert.deepEqual(list.users.map(x=>x.name),[seller.name])
+  assert.deepEqual(list.users,[])
   assert.ok(!JSON.stringify(list).includes(owner.name))
   for(const file of ['/admin','/admin/app.js']){
     const html=await (await call(file,200,staff)).text()
     assert.doesNotMatch(html,/super[- ]?admin|platform overview|platform settings/i)
   }
   await call('/super-admin/api/account',200,admin,{...assigned,suspended:true})
-  await call('/admin/api/status',409,staff,{target,suspended:false})
+  await call('/admin/api/status',403,staff,{target,suspended:false})
   await call('/super-admin/api/account',200,admin,assigned)
-  await call('/admin/api/status',200,staff,{target,suspended:true})
-  await call('/admin/api/status',200,staff,{target,suspended:false})
+  await call('/admin/api/status',403,staff,{target,suspended:true})
+  await call('/admin/api/status',403,staff,{target,suspended:false})
   await page.goto(url+'/admin')
   await page.getByLabel('Username').fill(operator.name)
   await page.getByLabel('Password',{exact:true}).fill(password)
@@ -140,10 +140,8 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await page.locator('nav').waitFor()
   assert.deepEqual(await page.locator('nav button').allTextContents(),['Overview','Users'])
   await click('Users')
-  await page.getByText(seller.name,{exact:true}).waitFor()
+  await page.getByText('No sellers to display.').waitFor()
   await call('/admin/api/events',403,staff)
-  const feed=await (await call('/super-admin/api/events',200,admin)).json()
-  assert.ok(feed.events.some(e=>e.name===operator.name&&e.event==='Seller '+seller.name+' reactivated'))
   const child={name:'managed'+Date.now(),password:'seller-test-pass-2026'}
   await call('/admin/api/sellers',400,staff,{...child,role:'Admin'})
   await call('/admin/api/sellers',400,staff,{...child,password:'short'})
@@ -175,6 +173,8 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await childRow.getByRole('button',{name:'Activate'}).click()
   await childRow.getByText('Enabled',{exact:true}).waitFor()
   await call('/api/login',200,'',child)
+  const feed=await (await call('/super-admin/api/events',200,admin)).json()
+  assert.ok(feed.events.some(e=>e.name===operator.name&&e.event==='Seller '+child.name+' reactivated'))
   const childPolicy={...assigned,target:childState.id}
   await call('/super-admin/api/account',200,admin,{...childPolicy,suspended:true})
   await call('/admin/api/status',409,staff,{target:childState.id,suspended:false})
