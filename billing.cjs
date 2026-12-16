@@ -18,7 +18,7 @@ function nextPeriod(start,cycle){
   d.setUTCDate(Math.min(day,end.getUTCDate()))
   return d
 }
-module.exports=async function billing({notifications,sql,one,redis,locked,check,body,env=process.env,transport=fetch}){
+module.exports=async function billing({service,notifications,sql,one,redis,locked,check,body,env=process.env,transport=fetch}){
   await sql(`
     CREATE TABLE IF NOT EXISTS cv_subscriptions(
       id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, owner bigint NOT NULL REFERENCES cv_users(id),
@@ -33,6 +33,7 @@ module.exports=async function billing({notifications,sql,one,redis,locked,check,
   const key=env.RAZORPAY_KEY_ID,secret=env.RAZORPAY_KEY_SECRET,hook=env.RAZORPAY_WEBHOOK_SECRET
   const ready=!!(key&&secret&&hook&&['test','live'].includes(env.RAZORPAY_MODE)&&key.startsWith('rzp_'+env.RAZORPAY_MODE+'_'))
   const planId=(plan,cycle)=>env['RAZORPAY_PLAN_'+plan.toUpperCase()+'_'+cycle.toUpperCase()]
+  const configured=ready&&Object.keys(plans).slice(1).some(p=>cycles.some(c=>/^plan_[a-zA-Z0-9]+$/.test(planId(p,c)||'')))
   async function api(path,data){
     check(ready,503,'Checkout is not configured.')
     let response
@@ -87,15 +88,16 @@ module.exports=async function billing({notifications,sql,one,redis,locked,check,
       JOIN cv_subscriptions s ON p.subscription=s.id WHERE s.owner=$1 ORDER BY paid DESC`,owner)).rows
     const history=(await sql('SELECT plan,cycle,created,status,expires FROM cv_subscriptions WHERE owner=$1 ORDER BY id DESC LIMIT 20',owner)).rows
     const prices={}
-    if(!admin&&ready)await Promise.all(Object.keys(plans).slice(1).flatMap(p=>cycles.map(async c=>{
+    const checkout=configured&&await service('Razorpay')
+    if(!admin&&checkout)await Promise.all(Object.keys(plans).slice(1).flatMap(p=>cycles.map(async c=>{
       prices[p+c]=await price(p,c).catch(()=>null)
     })))
-    return {plan,plans,prices,history,payments,mode:ready?env.RAZORPAY_MODE:'manual',
+    return {plan,plans,prices,history,payments,mode:checkout?env.RAZORPAY_MODE:'manual',
       limits:{...plans[plan],...aiLimits(plans[plan],usage.access_policy)},
       used:{text:Number(text),images:Number(images),businesses:Number(usage.businesses),seats:Number(usage.seats),storage:Number(usage.bytes)/1048576},
       subscription:sub&&{plan:sub.plan,cycle:sub.cycle,status:!sub.provider&&sub.plan!=='Free'&&plan==='Free'?'expired':sub.status,
         expires:sub.expires,renews:sub.stopping?null:sub.renews,stopping:sub.stopping,managed:!!ongoing(sub),
-        checkout:!admin&&ready&&sub.status==='created'&&hosted(sub.checkout)?sub.checkout:null}}
+        checkout:!admin&&checkout&&sub.status==='created'&&hosted(sub.checkout)?sub.checkout:null}}
   }
   async function manage(owner,input,admin){
     const {action,plan,cycle}=input
@@ -138,6 +140,7 @@ module.exports=async function billing({notifications,sql,one,redis,locked,check,
         return {ok:true}
       }
       check(action==='subscribe'&&plan!=='Free'&&effective(sub)==='Free',409,'Wait until the current term ends before subscribing.')
+      check(await service('Razorpay',q),503,'New checkout is disabled.')
       const amount=await price(plan,cycle,true)
       check(amount&&amount===input.amount,409,'Checkout unavailable or price changed. Refresh billing.')
       const remote=planId(plan,cycle)
@@ -180,5 +183,5 @@ module.exports=async function billing({notifications,sql,one,redis,locked,check,
     })
     return {ok:true}
   }
-  return {limits,aiLimits,capacity,summary,manage,webhook}
+  return {configured,mode:ready?env.RAZORPAY_MODE:null,limits,aiLimits,capacity,summary,manage,webhook}
 }

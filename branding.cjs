@@ -3,7 +3,7 @@ const {resolveTxt}=require('node:dns').promises
 const {isIP}=require('node:net')
 const canonical='comvayu-production.up.railway.app'
 const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-module.exports=async function branding({sql,one,check,body,token,redis,hash,audit,lookup=resolveTxt}){
+module.exports=async function branding({service,sql,one,check,body,token,redis,hash,audit,lookup=resolveTxt}){
   const setup=()=>sql(`ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS branding jsonb;
     ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS hostname text;
     ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS challenge text;
@@ -18,6 +18,7 @@ module.exports=async function branding({sql,one,check,body,token,redis,hash,audi
       AND NOT coalesce((u.access_policy->>'auditor')::boolean,false)`
   async function resolve(host){
     if(mainHost(host))return null
+    check(await service('Domains'),404,'Domain unavailable.')
     const b=await one(`SELECT b.id,b.name,b.branding,b.hostname,b.challenge FROM cv_businesses b JOIN cv_users u ON u.id=b.owner
       WHERE b.hostname=$1 AND ${active} AND ${eligible}`,host)
     check(b,404,'Domain unavailable.')
@@ -36,6 +37,7 @@ module.exports=async function branding({sql,one,check,body,token,redis,hash,audi
     }catch(e){if(e.code==='23505')check(false,409,'This domain is already verified for another business.');throw e}
   }
   async function refresh(){
+    if(!await service('Domains'))return
     const rows=await sql("SELECT id,hostname,challenge FROM cv_businesses WHERE approved AND verified<now()-interval '12 hours'")
     for(const b of rows.rows)try{await verify(b)}catch{}
   }
@@ -46,6 +48,7 @@ module.exports=async function branding({sql,one,check,body,token,redis,hash,audi
     const b=await one('SELECT id,hostname,challenge,verified FROM cv_businesses WHERE id=$1',data.id)
     check(b?.hostname&&b.hostname===data.hostname,409,'Domain changed. Refresh settings.')
     if(data.approve){
+      check(await service('Domains'),409,'Custom domains are disabled.')
       check(b.verified,409,'Owner verification is required.')
       await verify(b)
     }
@@ -57,7 +60,7 @@ module.exports=async function branding({sql,one,check,body,token,redis,hash,audi
   async function view(actor,business){
     const b=business?await one('SELECT branding,hostname,('+active+') AS active FROM cv_businesses WHERE id=$1',business.id):
       await one('SELECT branding,hostname,('+active+') AS active FROM cv_businesses WHERE owner=$1 AND original',actor.id)
-    return {theme:b?.branding||null,domain:b?.active?b.hostname:null}
+    return {theme:b?.branding||null,domain:b?.active&&await service('Domains')?b.hostname:null}
   }
   function validateTheme(t){
     check(typeof t?.name==='string'&&t.name.trim()&&t.name.length<=36&&typeof t.tagline==='string'&&t.tagline.length<=120&&!/[\x00-\x1f<>]/.test(t.name+t.tagline),400,'Enter a display name and plain text tagline.')
@@ -77,6 +80,8 @@ module.exports=async function branding({sql,one,check,body,token,redis,hash,audi
     const role=(await teams.resolve(actor,id)).role
     const read=()=>one('SELECT id,hostname,challenge,branding,verified,approved,('+active+') AS active FROM cv_businesses WHERE id=$1',id)
     const data=req.method==='POST'?await body(req,240000):null
+    const domainsEnabled=await service('Domains')
+    if(['code','domain','verify'].includes(data?.action))check(domainsEnabled,403,'Custom domains are disabled.')
     if(data?.action==='code'){
       const b=await read()
       check(b.active,403,'Domain inactive.')
@@ -85,7 +90,8 @@ module.exports=async function branding({sql,one,check,body,token,redis,hash,audi
       return {code,hostname:b.hostname}
     }
     check(role==='Owner',403,'Only the owner can change branding.')
-    if(!data)return read()
+    const result=async()=>{const row=await read();return {...row,domainsEnabled,active:domainsEnabled&&row.active}}
+    if(!data)return result()
     if(data.action==='save'||data.action==='reset'){
       const theme=data.action==='reset'?null:JSON.stringify(validateTheme(data.theme))
       await sql('UPDATE cv_businesses SET branding=$1 WHERE id=$2',theme,id)
@@ -100,7 +106,7 @@ module.exports=async function branding({sql,one,check,body,token,redis,hash,audi
       await verify(b)
     }else check(false,400,'Unknown branding action.')
     await audit(actor.id,'Business branding · '+data.action+' · #'+id)
-    return read()
+    return result()
   }
   async function redeem(portal,req,teams){
     const {code}=await body(req,512)||{}

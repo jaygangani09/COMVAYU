@@ -679,6 +679,9 @@ cloud.branding=async function(){
       '<div class="row wrap"><button type="button" id="removeDomain">Remove domain</button><button>Verify DNS</button></div>':
       '<label>Hostname<input required name="hostname" maxlength="240" placeholder="shop.example.com"></label><button>Request domain</button>')+'<p role="alert"></p></form>')
     const form=document.getElementById('brandEditor'),domain=document.getElementById('domainEditor')
+    if(!b.domainsEnabled){
+      domain.innerHTML='<p>Custom domains are paused by the platform. Your branding stays active.</p>'+(b.hostname?'<p>'+E(b.hostname)+'</p><button type="button" id="removeDomain">Remove domain</button>':'')+'<p role="alert"></p>'
+    }
     const preview=()=>{
       const box=form.querySelector('.note'),f=form.elements
       box.querySelector('strong').textContent=f.displayName.value

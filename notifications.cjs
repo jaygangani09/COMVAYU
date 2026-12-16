@@ -25,7 +25,7 @@ function changes(before,after){
   }
   return [...groups.values()].map(({category,title,items})=>({category,title,message:items.slice(0,3).join(', ')+(items.length>3?' and '+(items.length-3)+' more':'')}))
 }
-module.exports=async function notifications({sql,one,redis,check,body,locked,transport=fetch,env=process.env}){
+module.exports=async function notifications({service=async()=>true,sql,one,redis,check,body,locked,transport=fetch,env=process.env}){
   const apiKey=env.RESEND_API_KEY,from=env.COMVAYU_EMAIL_FROM
   const enabled=!!(apiKey&&from)
   await sql(`
@@ -43,7 +43,7 @@ module.exports=async function notifications({sql,one,redis,check,body,locked,tra
     SELECT id,$1,$2,$3,$4,CASE WHEN $5 AND mail_settings->'topics' ? $1 THEN mail_settings->>'email' END FROM cv_users WHERE `
   const eligible=`NOT (coalesce(access_policy,'{}') @> '{"suspended":true}' OR coalesce(access_policy,'{}') @> '{"archived":true}')`
   async function add(q,owner,category,title,message,key=null){
-    await q(insert+'id=$6 ON CONFLICT DO NOTHING',category,title,message,key,enabled,owner)
+    await q(insert+'id=$6 ON CONFLICT DO NOTHING',category,title,message,key,enabled&&await service('Resend',q),owner)
   }
   async function workspace(q,owner,previous,next,name='My business'){
     for(const n of changes(previous,next))await add(q,owner,n.category,n.title,name+' · '+n.message)
@@ -59,7 +59,7 @@ module.exports=async function notifications({sql,one,redis,check,body,locked,tra
         AND NOT coalesce((access_policy->>'auditor')::boolean,false)
         AND NOT coalesce((access_policy->>'pending')::boolean,false)
         AND ($7 OR (access_policy->>'manager'=$8 AND access_policy->>'createdBy'=$8))`,
-        'Announcements',master?'Platform announcement':'Announcement from '+actor.name,message.trim(),null,enabled,root,master,actor.id)
+        'Announcements',master?'Platform announcement':'Announcement from '+actor.name,message.trim(),null,enabled&&await service('Resend',q),root,master,actor.id)
       await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',actor.id,'Announcement sent · '+result.rowCount+' sellers')
       return {count:result.rowCount}
     })
@@ -83,14 +83,14 @@ module.exports=async function notifications({sql,one,redis,check,body,locked,tra
     }
   }
   async function deliver(){
-    if(!enabled)return
+    if(!enabled||!await service('Resend'))return
     for(let i=0;i<10;i++){
       const n=await one(`UPDATE cv_notifications SET due=now()+interval '5 minutes',attempts=attempts+1 WHERE id=(
         SELECT id FROM cv_notifications WHERE delivery IS NOT NULL AND due<=now() ORDER BY due,id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`)
       if(!n)return
       try{
         const user=await one("SELECT id FROM cv_users WHERE id=$1 AND mail_settings->>'email'=$2 AND mail_settings->'topics' ? $3 AND "+eligible,n.owner,n.delivery,n.category)
-        if(user)await mail(n.delivery,n.title,n.message+'\n\nManage email preferences in COMVAYU → Notifications.','notification-'+n.id+'-'+n.created.getTime())
+        if(user&&await service('Resend'))await mail(n.delivery,n.title,n.message+'\n\nManage email preferences in COMVAYU → Notifications.','notification-'+n.id+'-'+n.created.getTime())
       }catch{if(n.attempts<4)continue}
       await sql('UPDATE cv_notifications SET delivery=NULL WHERE id=$1',n.id)
     }
@@ -105,7 +105,7 @@ module.exports=async function notifications({sql,one,redis,check,body,locked,tra
         check(typeof seen==='boolean'&&typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target),400,'Invalid notification.')
         check((await sql('UPDATE cv_notifications SET seen=$1 WHERE owner=$2 AND id=$3',seen,id,target)).rowCount,404,'Notification unavailable.')
       }else if(action==='code'){
-        check(enabled,503,'Email delivery is not configured.')
+        check(enabled&&await service('Resend'),503,'Email delivery is unavailable.')
         check(typeof email==='string'&&email.length<=254&&/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email),400,'Check the email address.')
         for(const key of ['cv:mail-user:'+id,'cv:mail-address:'+email.toLowerCase()]){
           const [count]=await redis.multi().incr(key).expire(key,3600,'NX').exec()
@@ -133,8 +133,8 @@ module.exports=async function notifications({sql,one,redis,check,body,locked,tra
     const cursor=req.url.split('?before=')[1]||null
     const result=await sql('SELECT id,category,title,message,created,seen FROM cv_notifications WHERE owner=$1 AND ($2::bigint IS NULL OR id<$2) ORDER BY id DESC LIMIT 31',id,cursor)
     const preferences=(await one('SELECT mail_settings FROM cv_users WHERE id=$1',id)).mail_settings
-    return {unread,items:result.rows.slice(0,30),more:result.rows.length>30,enabled,categories,preferences}
+    return {unread,items:result.rows.slice(0,30),more:result.rows.length>30,enabled:enabled&&await service('Resend'),categories,preferences}
   }
-  return {add,workspace,announce,remind,deliver,inbox}
+  return {configured:enabled,add,workspace,announce,remind,deliver,inbox}
 }
 module.exports.changes=changes

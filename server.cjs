@@ -167,6 +167,8 @@ async function createApp(folder,invite,secure=true,lookup){
     if(!(enabled.Amazon||enabled.Flipkart))return
     const config=await administration.settings()
     if(config.maintenance||!config.polling)return
+    const gates=await administration.services()
+    if(!gates.Flipkart.active&&!gates.Amazon.active)return
     if(!await redis.set(statusKey+':lease','1',{NX:true,EX:840}))return
     const owner=await one("SELECT workspace FROM cv_users WHERE id=$1 AND NOT coalesce((access_policy->>'suspended')::boolean,false)",account)
     if(!owner)return
@@ -175,8 +177,8 @@ async function createApp(folder,invite,secure=true,lookup){
       try{await stage(name,await read())}
       catch{await status(name,'Sync failed · check credentials, data and capacity')}
     }
-    if(enabled.Flipkart)await run('Flipkart',()=>markets.flipOrders(env,from))
-    if(enabled.Amazon){
+    if(gates.Flipkart.active)await run('Flipkart',()=>markets.flipOrders(env,from))
+    if(gates.Amazon.active&&await service('Amazon')){
       let headers
       await run('Amazon',async()=>{
         headers=await markets.amazonToken(env)
@@ -188,6 +190,7 @@ async function createApp(folder,invite,secure=true,lookup){
         const batch=skus.slice(start).concat(skus.slice(0,start)).slice(0,15)
         let failed=0,offers=[]
         for(const sku of batch){
+          if(!await service('Amazon'))return
           try{offers.push(...(await markets.amazonOffers(headers,[sku])).offers)}catch{failed++}
           await new Promise(resolve=>setTimeout(resolve,1100))
         }
@@ -214,7 +217,12 @@ async function createApp(folder,invite,secure=true,lookup){
       })
     }
     delete state.market_feed
-    state.marketplaces={owner:user.id,enabled:user.id===account?enabled:{},results:user.id===account?await redis.hGetAll(statusKey):{}}
+    const active={}
+    if(user.id===account){
+      const gates=await administration.services(),cfg=await administration.settings()
+      for(const name of Object.keys(enabled))active[name]=gates[name].active&&cfg.polling&&!cfg.maintenance
+    }
+    state.marketplaces={owner:user.id,enabled:active,results:user.id===account?await redis.hGetAll(statusKey):{}}
     return state
   }
 
@@ -255,9 +263,10 @@ async function createApp(folder,invite,secure=true,lookup){
   let busy=0
   const backupHealth={state:process.env.CV_BACKUP_BUCKET?'Checking':'Not configured',verified:null}
 
-  const notifications=await require('./notifications.cjs')({sql,one,redis,check,body,locked})
-  const billing=await require('./billing.cjs')({notifications,sql,one,redis,locked,check,body})
-  const branding=await require('./branding.cjs')({sql,one,check,body,token,redis,hash,audit,lookup})
+  const service=(name,q)=>administration.service(name,q)
+  const notifications=await require('./notifications.cjs')({service,sql,one,redis,check,body,locked})
+  const billing=await require('./billing.cjs')({service,notifications,sql,one,redis,locked,check,body})
+  const branding=await require('./branding.cjs')({service,sql,one,check,body,token,redis,hash,audit,lookup})
   const administration=await require('./admin.cjs')({branding,notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
   const teams=await require('./teams.cjs')({notifications,billing,sql,one,token,check,body,locked,root:administration.root})
   await branding.setup()
@@ -309,7 +318,7 @@ async function createApp(folder,invite,secure=true,lookup){
       const cookie=(v,age)=>res.setHeader('Set-Cookie','cv_session='+v+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''))
 
       if(route==='POST /api/partners/meesho'){
-        check(enabled.Meesho,404,'Unavailable')
+        check(enabled.Meesho&&await service('Meesho'),404,'Unavailable')
         const config=await administration.settings()
         check(config.polling&&!config.maintenance&&await one("SELECT id FROM cv_users WHERE id=$1 AND NOT coalesce((access_policy->>'suspended')::boolean,false)",account),503,'Imports paused')
         const sig=req.headers['x-signature']

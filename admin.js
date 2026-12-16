@@ -128,6 +128,26 @@ function exportDirectory(){
   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 }
 
+const serviceInfo={
+  Razorpay:['Razorpay','Controls new checkout. Existing renewals, issued links, invoices and cancellations remain with Razorpay.','Set the key ID, API secret, webhook secret, mode and at least one paid plan ID.'],
+  Resend:['Resend','Controls verification and email delivery. Deactivation drops queued emails. In-app alerts continue.','Set RESEND_API_KEY and COMVAYU_EMAIL_FROM.'],
+  Amazon:['Amazon','Controls order and competitor price polling.','Set MARKETPLACE_OWNER_ID, AMAZON_CLIENT_ID, AMAZON_CLIENT_SECRET and AMAZON_REFRESH_TOKEN.'],
+  Flipkart:['Flipkart','Controls scheduled order imports.','Set MARKETPLACE_OWNER_ID, FLIPKART_APP_ID and FLIPKART_APP_SECRET.'],
+  Meesho:['Meesho','Controls incoming signed order imports.','Set MARKETPLACE_OWNER_ID and MEESHO_BRIDGE_SECRET (32+ characters).'],
+  Domains:['Custom domains','Controls all custom portals and new domain requests. Pausing preserves approvals. Each hostname still needs verification and approval.','']
+}
+function externalServices(){
+  return '<article id="serviceControls"><h2>External services</h2><p>Store credentials in Railway. Setup checks configuration only. Changes take effect without a redeploy.</p>'+
+    Object.entries(state.services).map(([key,s])=>{
+      const [label,description,setup]=serviceInfo[key]
+      const paused=['Amazon','Flipkart','Meesho'].includes(key)&&(!state.settings.polling||state.settings.maintenance)
+      const status=!s.ready?'Setup required':!s.active?'Inactive':paused?'Paused by platform':'Active'
+      const action=s.active?'Deactivate':'Activate'
+      const extra=key==='Domains'?' · '+state.domains.filter(b=>b.active&&s.active).length+' live':key==='Razorpay'&&state.paymentMode?' · '+escapeText(state.paymentMode)+' mode':''
+      return '<div class="row line"><div style="flex:1 1 260px;overflow-wrap:anywhere"><b>'+label+'</b> '+badge(status,s.active&&!paused)+extra+
+        '<p>'+description+'</p>'+(!s.ready?'<small>'+setup+'</small>':'')+'</div><button data-service="'+key+'" aria-label="'+action+' '+label+'" '+(!s.ready?'disabled':s.active?'':'class="primary"')+'>'+action+'</button></div>'
+    }).join('')+'</article>'
+}
 function render(){
   el('nav').innerHTML=tabs.slice(0,admin?5:4).map((s,i)=>'<button data-tab="'+i+'" class="'+(i===page?'on':'')+'">'+s+'</button>').join('')
   el('title').textContent=page?tabs[page]:'Platform overview'
@@ -154,8 +174,9 @@ function render(){
     el('content').innerHTML='<article><h2>Platform controls</h2><form id="prefs"><label>Administration brand<input name="brand" maxlength="50" required value="'+escapeText(s.brand)+'"></label>'+
       [['registration','Allow registration with invitations'],['polling','Allow marketplace imports'],['maintenance','Maintenance mode · pause seller access and imports']].map(([k,v])=>'<label><input type="checkbox" name="'+k+'" '+(s[k]?'checked':'')+'> '+v+'</label>').join('')+
       '<p>Maintenance keeps admin sign-in and health checks available. Tell users to save their changes before enabling it.</p><button class="primary">Save settings</button></form></article>'
+    el('content').insertAdjacentHTML('afterbegin',externalServices())
     el('content').insertAdjacentHTML('beforeend','<article><h2>Business domains</h2><p>Check the owner, DNS and Railway HTTPS configuration before approval. Disabling a domain invalidates its portal sessions.</p>'+
-      (state.domains.length?table(['Hostname','Business','Owner','Status','Decision'],state.domains.map((b,i)=>'<tr><td>'+escapeText(b.hostname)+'</td><td>'+escapeText(b.name)+'</td><td>'+escapeText(b.owner)+'</td><td>'+(b.active?'Active':b.approved?'DNS check overdue':b.verified?'Verified':'Waiting for TXT')+'</td><td>'+(b.verified?'<button data-domain="'+i+'">'+(b.approved?'Disable':'Approve')+'</button>':'—')+'</td></tr>').join('')):'<p>No custom domains requested.</p>')+'</article>')
+      (state.domains.length?table(['Hostname','Business','Owner','Status','Decision'],state.domains.map((b,i)=>'<tr><td>'+escapeText(b.hostname)+'</td><td>'+escapeText(b.name)+'</td><td>'+escapeText(b.owner)+'</td><td>'+(!state.services.Domains.active?'Paused':b.active?'Active':b.approved?'DNS check overdue':b.verified?'Verified':'Waiting for TXT')+'</td><td>'+((b.approved||state.services.Domains.active)&&b.verified?'<button data-domain="'+i+'">'+(b.approved?'Disable':'Approve')+'</button>':'—')+'</td></tr>').join('')):'<p>No custom domains requested.</p>')+'</article>')
     el('prefs').onsubmit=async e=>{
       e.preventDefault()
       const f=new FormData(e.target)
@@ -226,7 +247,20 @@ async function showBilling(u){
     })
 }
 el('popup').onclose=()=>el('popup').replaceChildren()
-el('content').onclick=e=>{
+el('content').onclick=async e=>{
+  if(e.target.dataset.service){
+    const name=e.target.dataset.service
+    const active=!state.services[name].active
+    const [label,description]=serviceInfo[name]
+    if(!confirm((active?'Activate ':'Deactivate ')+label+'? '+description))return
+    e.target.disabled=true
+    try{
+      await api('api/service',{name,active})
+      await loadState()
+      el('message').textContent=label+(active?' activated.':' deactivated.')
+    }catch(err){error(err);e.target.disabled=false}
+    return
+  }
   if(e.target.dataset.domain!==undefined){
     const b=state.domains[e.target.dataset.domain]
     if(!confirm((b.approved?'Disable ':'Approve ')+b.hostname+' for '+b.name+'?'))return

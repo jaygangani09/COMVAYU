@@ -50,6 +50,26 @@ module.exports=async function administration({branding,notifications,billing,sql
     const row=await one("SELECT access_policy->'platform' AS config FROM cv_users WHERE id=$1",root)
     return {...defaults,...row?.config}
   }
+  const configured={Razorpay:billing.configured,Resend:notifications.configured,...enabled,Domains:true}
+  if(root)await sql("UPDATE cv_users SET access_policy=coalesce(access_policy,'{}')||jsonb_build_object('services',$1::jsonb) WHERE id=$2 AND access_policy->'services' IS NULL",JSON.stringify(configured),root)
+  async function services(q=sql){
+    const flags=root?(await q("SELECT access_policy->'services' AS flags FROM cv_users WHERE id=$1",root)).rows[0]?.flags:configured
+    return Object.fromEntries(Object.entries(configured).map(([name,ready])=>[name,{ready,active:ready&&flags?.[name]===true}]))
+  }
+  async function service(name,q){return (await services(q))[name].active}
+  async function setService(id,data){
+    const {name,active}=data||{}
+    check(typeof name==='string'&&Object.hasOwn(configured,name)&&typeof active==='boolean',400,'Choose a service and action.')
+    check(!active||configured[name],409,'Complete setup in Railway before activation.')
+    return locked(id,async(_,q)=>{
+      const current=await services(q)
+      if(current[name].active===active)return {ok:true}
+      await q("UPDATE cv_users SET access_policy=jsonb_set(access_policy,ARRAY['services',$1::text],to_jsonb($2::boolean)) WHERE id=$3",name,active,id)
+      if(!active&&name==='Resend')await q('UPDATE cv_notifications SET delivery=NULL WHERE delivery IS NOT NULL')
+      await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',id,'External service · '+name+' · '+(active?'activated':'deactivated'))
+      return {ok:true}
+    })
+  }
   function profile(u){
     const p=u.access_policy||{}
     return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.staff?'Admin':root&&p.auditor?'Auditor':'Seller',manager:p.manager||'',createdBy:p.createdBy||'',pending:!!p.pending,archived:!!p.archived,expires:p.setup?.until,suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
@@ -308,12 +328,13 @@ module.exports=async function administration({branding,notifications,billing,sql
       const events=await recentEvents()
       const db=await one('SELECT pg_database_size(current_database()) AS bytes')
       const writable=await require('node:fs/promises').access(folder,2).then(()=>true,()=>false)
-      return send({me,domains:await branding.list(),settings:await settings(),backup:backupHealth,enabled,ai:ai.capabilities(),database:db.bytes,writable,redis:await redis.ping()==='PONG',
+      return send({me,services:await services(),paymentMode:billing.mode,domains:await branding.list(),settings:await settings(),backup:backupHealth,enabled,ai:ai.capabilities(),database:db.bytes,writable,redis:await redis.ping()==='PONG',
         users:users.rows.map(u=>({...profile(u),lastLogin:u.last_login,lastActivity:u.last_activity,generations:u.generations||0,generatedImages:u.generated_images||0,bytes:Number(u.bytes)})),events})
     }
     check(id===root,403,'Super Admin access required.')
     check(req.method==='POST',404,'Not found')
     const data=await body(req,4096)
+    if(endpoint==='POST /admin/api/service')return send(await setService(id,data))
     if(endpoint==='POST /admin/api/domain')return send(await branding.review(id,data))
     if(endpoint==='POST /admin/api/billing'){
       check(typeof data?.target==='string'&&/^[1-9]\d{0,17}$/.test(data.target)&&data.target!==root,403,'Choose a seller.')
@@ -364,5 +385,5 @@ module.exports=async function administration({branding,notifications,billing,sql
     }
     check(false,404,'Not found')
   }
-  return {route,settings,authorizeSignup,activate,root}
+  return {route,settings,authorizeSignup,activate,root,services,service}
 }
