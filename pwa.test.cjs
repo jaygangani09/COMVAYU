@@ -55,10 +55,14 @@ test('mobile installation, navigation, public fallback and reconnect',{timeout:6
   await tap('Account and sign out')
   await page.getByRole('button',{name:'Install COMVAYU'}).waitFor()
   await page.keyboard.press('Escape')
+  // Chromium's emulation can leave worker connections online. Drop test-server sockets too.
+  const offline=socket=>socket.destroy()
+  server.prependListener('connection',offline)
+  server.closeAllConnections()
   await ctx.setOffline(true)
   await page.getByText(/Offline · Reconnect/).waitFor()
   await page.reload()
-  await page.getByText('You’re offline',{exact:true}).waitFor()
+  assert.equal(await page.locator('h1').innerText(),'You’re offline')
   assert.ok(!(await page.locator('body').innerText()).includes(user))
   assert.equal(await page.evaluate(()=>fetch('/api/workspace').then(()=>true,()=>false)),false)
   const cached=await page.evaluate(async()=>{
@@ -67,6 +71,7 @@ test('mobile installation, navigation, public fallback and reconnect',{timeout:6
     return paths.sort()
   })
   assert.deepEqual(cached,['/icon-180.png','/icon-192.png','/icon-512.png','/offline.html'])
+  server.removeListener('connection',offline)
   await ctx.setOffline(false)
   await tap('Try again')
   await page.getByRole('button',{name:'Quick Home'}).waitFor()
