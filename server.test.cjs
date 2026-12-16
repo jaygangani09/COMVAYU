@@ -19,6 +19,17 @@ async function call(path,status,cookie='',method='GET',payload,extra={}){
  assert.equal(response.status,status,path)
  return response
 }
+test('inventory and order transitions alert once per status change',()=>{
+ const {changes}=require('./notifications.cjs')
+ const entry={id:'one',product:'sku',type:'Count',units:2,at:new Date().toISOString(),note:''}
+ const plain={1:[{id:'sku',Product:'Sample'}],stock:[entry],orders:[{Marketplace:'Amazon','Order ID':'a',SKU:'abc',Status:'Pending'}]}
+ const low={...plain,stock:[entry,{...entry,id:'two',type:'Set threshold'}]}
+ const empty={...low,stock:[...low.stock,{...entry,id:'three',type:'Ship'}],orders:[{...plain.orders[0],Status:'Cancelled'}]}
+ assert.deepEqual(changes(null,plain).map(x=>x.title),['New order'])
+ assert.deepEqual(changes(plain,low).map(x=>x.title),['Low stock'])
+ assert.deepEqual(changes(low,empty).map(x=>x.title),['Out of stock','Order cancelled'])
+ assert.deepEqual(changes(empty,empty),[])
+})
 test('private cloud storage survives restart and separates accounts',async t=>{
  const mail=[]
  process.env.RESEND_API_KEY='fake-key'
@@ -242,7 +253,7 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const {Pool}=require('pg')
  const backup=require('./backup.cjs')
  const source=new Pool({connectionString:process.env.TEST_DATABASE_URL})
- await source.query("UPDATE cv_subscriptions SET expires=now()-interval '1 day' WHERE provider='sub_mock'")
+ await source.query("UPDATE cv_subscriptions SET expires=now()-interval '1 hour' WHERE provider='sub_mock'")
  assert.equal((await (await call('/api/billing',200,fresh)).json()).plan,'Free')
  const photoId=upload.url.split('/').pop()
  await source.query('UPDATE cv_images SET bytes=$1 WHERE id=$2',[50*1048576,photoId])
@@ -253,6 +264,12 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await alerts.remind()
  await alerts.remind()
  assert.equal((await inbox(fresh)).items.filter(n=>n.title==='Subscription term ended').length,1)
+ await source.query("UPDATE cv_subscriptions SET expires=now()+interval '6 days',renews=now()+interval '6 days',stopping=false WHERE provider='sub_mock'")
+ await alerts.remind()
+ assert.ok((await inbox(fresh)).items.some(n=>n.title==='Upcoming renewal'))
+ await source.query("UPDATE cv_subscriptions SET stopping=true WHERE provider='sub_mock'")
+ await alerts.remind()
+ assert.ok((await inbox(fresh)).items.some(n=>n.title==='Subscription expiring'))
  await alerts.deliver()
  assert.ok(mail.slice(1).some(m=>m.subject.includes('New order')))
  assert.ok(mail.slice(1).every(m=>m.subject.includes('New order')))
