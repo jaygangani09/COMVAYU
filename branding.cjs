@@ -4,7 +4,7 @@ const {isIP}=require('node:net')
 const canonical='comvayu-production.up.railway.app'
 const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 module.exports=async function branding({sql,one,check,body,token,redis,hash,audit,lookup=resolveTxt}){
-  await sql(`ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS branding jsonb;
+  const setup=()=>sql(`ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS branding jsonb;
     ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS hostname text;
     ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS challenge text;
     ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS verified timestamptz;
@@ -130,5 +130,5 @@ module.exports=async function branding({sql,one,check,body,token,redis,hash,audi
         }catch(err){document.querySelector('[role=alert]').textContent=err.message}
       }</script></html>`
   }
-  return {resolve,review,list,view,manage,redeem,login,refresh}
+  return {setup,resolve,review,list,view,manage,redeem,login,refresh}
 }
