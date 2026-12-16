@@ -18,7 +18,8 @@ const analytics=(()=>{
   function valid(r){
     return r&&typeof r.source==='string'&&Object.hasOwn(sources,r.source)&&sources[r.source].groups.includes(r.group)&&
       Array.isArray(r.columns)&&r.columns.length>0&&new Set(r.columns).size===r.columns.length&&r.columns.every(c=>sources[r.source].columns.includes(c))&&
-      typeof r.name==='string'&&r.name.trim().length>0&&r.name.length<=60&&typeof r.search==='string'&&r.search.length<=100&&
+      (r.chart===undefined||r.columns.includes(r.chart))&&(r.sort===undefined||r.sort===''||r.columns.includes(r.sort))&&
+      (r.descending===undefined||typeof r.descending==='boolean')&&typeof r.name==='string'&&r.name.trim().length>0&&r.name.length<=60&&typeof r.search==='string'&&r.search.length<=100&&
       (r.channel===''||channels.includes(r.channel))&&(r.status===''||(r.source==='Sales'&&statuses.includes(r.status)))&&
       periods.includes(r.period)&&(r.period==='Custom dates'?dateOK(r.from)&&dateOK(r.to)&&r.from<=r.to:r.from===''&&r.to==='')
   }
@@ -98,11 +99,14 @@ const reportBuilder=(()=>{
     reset()
   }
   function reset(){
-    offset=0;chart=config.columns[0];sort='';descending=true
+    offset=0
+    if(!config.columns.includes(chart))chart=config.columns[0]
+    if(!config.columns.includes(sort)){sort='';descending=true}
     render()
   }
   function load(index){
     config=index===''?analytics.defaults():{...presets()[index]}
+    chart=config.chart||config.columns[0];sort=config.sort||'';descending=config.descending??true
     reset()
   }
   function columns(){
@@ -123,7 +127,7 @@ const reportBuilder=(()=>{
       const name=e.target.elements.title.value.trim()
       const rows=presets().slice(),i=rows.findIndex(x=>x.name.toLowerCase()===name.toLowerCase())
       if(i>=0&&!confirm('Replace the saved report “'+rows[i].name+'”?'))return
-      rows[i<0?rows.length:i]={...config,name}
+      rows[i<0?rows.length:i]={...config,name,chart:chart||config.columns[0],sort,descending}
       if(!analytics.validate(rows)||!analytics.run(d,config,today())){
         e.target.querySelector('[role=alert]').textContent='Check the name and date range. Each business can save up to 50 reports.'
         return
@@ -144,6 +148,15 @@ const reportBuilder=(()=>{
     return Number(v).toLocaleString('en-IN')
   }
   function scaled(v){return BigInt(String(v).replace('.',''))}
+  function delta(key,diff){
+    if(diff===0n)return ' · Unchanged'
+    const arrow=diff>0n?' ↑ ':' ↓ '
+    const n=diff<0n?-diff:diff
+    if(key.endsWith(' INR'))return arrow+reportMoney(n)
+    if(key.endsWith('%'))return arrow+finance.decimal(n)+' pp'
+    if(key==='ROAS')return arrow+finance.decimal(n)+'×'
+    return arrow+n.toLocaleString('en-IN')
+  }
   function ordered(rows){
     if(!sort)return rows
     return [...rows].sort((a,b)=>{
@@ -193,7 +206,7 @@ const reportBuilder=(()=>{
       let note=''
       if(previous){
         const diff=total[k]!==''&&previous[k]!==''?scaled(total[k])-scaled(previous[k]):null
-        note='<small>Previous '+pretty(k,previous[k])+(diff===null?'':diff===0n?' · Unchanged':diff>0n?' · ↑ Higher':' · ↓ Lower')+'</small>'
+        note='<small>Previous '+pretty(k,previous[k])+(diff===null?'':delta(k,diff))+'</small>'
       }
       return '<article class="pad"><span class="muted">'+k+'</span><strong>'+pretty(k,total[k])+'</strong>'+note+'</article>'
     }).join('')+'</div>'

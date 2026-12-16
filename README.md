@@ -228,3 +228,11 @@ Leave RAZORPAY_MODE unset for manual billing. Use an isolated staging database w
 - Entitlement extends only on a matching captured subscription charge. Check provider delivery logs for missing events and reconcile refunds, disputes or mismatches manually. History lists captured payments and links to provider invoices when available. No local tax invoices are issued.
 
 Provider documentation: [Subscriptions](https://razorpay.com/docs/api/payments/subscriptions/create-subscription/) and [webhook validation](https://razorpay.com/docs/webhooks/validate-test/).
+
+## Phase 15 — Analytics and custom reports
+
+Open Analytics in the sidebar or Reports → Custom analytics. Choose Sales or Advertising, set the filters, select metrics and group records. Use a column heading to sort and Chart metric to change the visualization. Save report stores the configuration in the active business. Owners and Editors can save up to 50 views per business. Viewers can run reports and download CSV files.
+
+- Last 7, 30 and 90 days include today in India and roll forward when reopened. Custom dates are inclusive. Summary cards compare up to four selected metrics with the preceding period of equal length. Percentage changes on rate metrics are shown in percentage points.
+- Delivered order lines contribute sales. Distinct order counts use marketplace and order ID. An order can occur in multiple groups. Totals are calculated from source records. Return counts include RTO. Closed lines with unknown costs or fees leave aggregate profit and margin blank. Profit uses the Finances estimates or reconciled amounts before ad spend.
+- Advertising attribution stays separate from delivered sales. Ratios use aggregate amounts. Undefined rates are blank in CSV. The chart shows up to twelve groups, and Export CSV includes all filtered groups plus totals in the current sort order.
