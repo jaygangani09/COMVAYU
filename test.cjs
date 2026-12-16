@@ -245,3 +245,38 @@ go(13)
 assert.ok(view.innerHTML.includes('Forecast coverage'))
 `)
 console.log('Forecast windows, sparse history, receipt timing and task deduplication passed')
+
+const analytics=require('./analytics.js')
+{
+ const report={...analytics.defaults(),name:'January',period:'Custom dates',from:'2026-01-01',to:'2026-01-02',group:'SKU'}
+ const order={Marketplace:'Meesho','Order ID':'Z',Date:'2026-01-01',SKU:'A',Quantity:'2','Unit price':'10.25',Status:'Delivered'}
+ const product={SKU:'A',Product:'Cup',Category:'Kitchen',Marketplace:'Meesho',Cost:'6.20',Fees:'1.05'}
+ const data={1:[product,{...product,SKU:'B'}],orders:[order,{...order,SKU:'B'},{...order,'Order ID':'Y',Date:'2025-12-31'}]}
+ const result=analytics.run(data,report)
+ assert.equal(result.rows.length,2)
+ assert.equal(result.total.Orders,1)
+ assert.equal(result.total['Sales INR'],'41.00')
+ assert.equal(result.total['Delivered units'],4)
+ assert.equal(result.total['Profit INR'],'12.00')
+ assert.equal(result.total['Margin %'],'29.27')
+ assert.equal(result.previous['Sales INR'],'20.50')
+ assert.equal(result.dates.previousFrom,'2025-12-30')
+ assert.equal(analytics.run(data,{...report,channel:'Amazon'}).rows.length,0)
+ assert.equal(analytics.run(data,{...report,search:'cup'}).rows.length,2)
+ assert.equal(analytics.run(data,{...report,period:'Last 7 days'},'2026-01-07').dates.from,'2026-01-01')
+ assert.equal(analytics.run(data,{...report,to:'2025-12-01'}),null)
+ assert.ok(analytics.validate([report]))
+ assert.ok(!analytics.validate([report,report]))
+ assert.ok(!analytics.validate([{...report,columns:['unknown']}]))
+ assert.ok(!analytics.validate([{...report,to:'2026-02-30'}]))
+ delete product.Fees
+ assert.equal(analytics.run(data,report).total['Profit INR'],'')
+ assert.equal(analytics.run(data,report).total['Missing profit'],1)
+ const ad={Budget:'',Marketplace:'Meesho',Campaign:'Summer','Campaign ID':'C',Date:'2026-01-02',Impressions:'100',Clicks:'5',Orders:'1',Spend:'30',Sales:'60'}
+ data.ads=[ad,{...ad,Date:'2026-01-01',Spend:'70',Sales:'0',Clicks:'0'}]
+ const totals=analytics.run(data,analytics.defaults('Advertising')).total
+ assert.equal(totals.ROAS,'0.60')
+ assert.equal(totals['CTR %'],'2.50')
+ assert.equal(totals['CPC INR'],'20.00')
+ console.log('Custom reports, missing inputs, previous periods and grouped sales and ads passed')
+}

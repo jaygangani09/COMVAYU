@@ -111,6 +111,7 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await call(image.url,404,b)
  await call(image.url,401)
  await call('/api/workspace',409,b,'PUT',{...state,data})
+ await call('/api/workspace',400,a,'PUT',{revision:savedStock.revision,data:{...data,customReports:[{name:'Invalid'}]}})
  const firstNotice=(await inbox(a)).items.find(n=>n.title==='New order')
  assert.ok(firstNotice)
  await update(b,{action:'seen',target:firstNotice.id,seen:true},404)
