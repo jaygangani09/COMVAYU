@@ -261,7 +261,7 @@ async function createApp(folder,invite,secure=true){
       if(req.method!=='GET'){
         check(req.headers['x-comvayu']==='1' && (!req.headers.origin || req.headers.origin===(secure?'https://':'http://')+req.headers.host),403,'Request blocked')
       }
-      if(req.url==='/admin'||req.url.startsWith('/admin/'))return await administration.route(req,res,send)
+      if(req.url==='/admin'||req.url.startsWith('/admin/')||req.url==='/super-admin'||req.url.startsWith('/super-admin/'))return await administration.route(req,res,send)
       if(route==='GET /health'){
         await Promise.all([sql('SELECT 1'),redis.ping(),fs.promises.access(folder,fs.constants.W_OK)])
         return send({ok:true})

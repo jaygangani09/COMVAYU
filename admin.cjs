@@ -27,8 +27,23 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     console.log('COMVAYU administrator '+(root?'linked to existing account':'disabled - no matching configured account'))
   }
   const dashboard=read('admin.html')
-  const login=read('login.html').replace('Welcome back','Administrator sign-in').replace('Sign in to your private listing workspace.',dedicated?'Use your administrator credentials. Admin access expires after 30 minutes.':'Use your authorized COMVAYU account. Admin access expires after 30 minutes.').replace('id="toggle"','hidden id="toggle"').replace("'/api/login'","'/admin/login'").replace("location.replace('/')","location.replace('/admin')")
-  const loginHash=hash(login.split('<script>')[1].split('</script>')[0].replaceAll('\r\n','\n')).toString('base64')
+  const staffDashboard=read('staff.html').replace('<link rel="stylesheet" href="/admin/style.css">','<style>'+dashboard.split('<style>')[1].split('</style>')[0]+'</style>')
+  function signIn(base,title){
+    const page=read('login.html').split('<button id="toggle">')[0].replace('Welcome back',title).replace('Sign in to your private listing workspace.','Enter your credentials. Sessions expire after 30 minutes.')
+    const script=`const form=document.querySelector('form')
+    form.onsubmit=async e=>{
+      e.preventDefault()
+      const btn=form.querySelector('button')
+      btn.disabled=true
+      try{
+        const res=await fetch('${base}/login',{method:'POST',headers:{'X-Comvayu':'1','Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(form)))})
+        if(!res.ok)throw Error((await res.json()).error)
+        location.replace('${base}')
+      }catch(e){document.getElementById('error').textContent=e.message;btn.disabled=false}
+    }`
+    return {login:page+'</main><script>'+script+'</script></html>',loginHash:hash(script.replaceAll('\r\n','\n')).toString('base64')}
+  }
+  const masterEntry=signIn('/super-admin','Super Admin sign-in'),staffEntry=signIn('/admin','Administrator sign-in')
   const defaults={registration:true,maintenance:false,polling:true,brand:'COMVAYU'}
   async function settings(){
     if(!root)return defaults
@@ -37,7 +52,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
   }
   function profile(u){
     const p=u.access_policy||{}
-    return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.auditor?'Auditor':'Seller',suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
+    return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.staff?'Admin':root&&p.auditor?'Auditor':'Seller',manager:p.manager||'',suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
   }
   const invitation=code=>'cv:signup:'+hash(code).toString('hex')
   async function authorizeSignup(name,code,invite){
@@ -47,26 +62,31 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     check(await redis.get(key)===name&&await redis.getDel(key)===name,403,'A valid workspace invitation is required.')
   }
   async function route(req,res,send){
+    const master=req.url==='/super-admin'||req.url.startsWith('/super-admin/')
+    const base=master?'/super-admin':'/admin'
+    const {login,loginHash}=master?masterEntry:staffEntry
+    const allowed=role=>master?role==='Super Admin':['Admin','Auditor'].includes(role)
     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self' 'sha256-"+loginHash+"'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-    const endpoint=req.method+' '+req.url
-    const sid=req.headers.cookie?.match(/(?:^|; *)cv_admin=([a-f0-9]{64})(?:;|$)/)?.[1]||''
-    const session=v=>'cv:admin:'+hash(v).toString('hex')
-    const cookie=(key,age)=>res.setHeader('Set-Cookie','cv_admin='+key+'; Path=/admin; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''))
+    const endpoint=req.method+' /admin'+req.url.slice(base.length)
+    const keyName=master?'cv_master':'cv_staff'
+    const sid=req.headers.cookie?.split(/;\s*/).find(v=>v.startsWith(keyName+'='))?.slice(keyName.length+1)||''
+    const session=v=>'cv:'+keyName+':'+hash(v).toString('hex')
+    const cookie=(key,age)=>res.setHeader('Set-Cookie',keyName+'='+key+'; Path='+base+'; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''))
     if(endpoint==='POST /admin/login'){
       const input=await body(req,4096)
       const name=String(input?.name||'').trim().toLowerCase()
       check(/^[a-z0-9._-]{3,48}$/.test(name)&&typeof input.password==='string'&&input.password.length>=12&&input.password.length<=256,400,'Check your sign-in details.')
-      const limit='cv:admin-attempts:'+name
+      const limit='cv:admin-attempts:'+keyName+':'+name
       const [attempts]=await redis.multi().incr(limit).expire(limit,600,'NX').exec()
       check(attempts<=6,429,'Too many attempts. Try again later.')
-      const separate=dedicated&&name===reserved
+      const separate=master&&dedicated&&name===reserved
       const row=await one('SELECT id,salt,digest,session_version,access_policy FROM cv_users WHERE name=$1',separate?internal:name)
       if(separate&&row&&root){
         row.salt=adminSalt
         row.digest=adminDigest
       }
       const digest=await secretDigest(input.password,row?.salt||token())
-      if(!row||!timingSafeEqual(digest,row.digest)||profile(row).role==='Seller'||profile(row).suspended){
+      if(!row||!timingSafeEqual(digest,row.digest)||!allowed(profile(row).role)||profile(row).suspended){
         if(row)await audit(row.id,'Admin sign-in denied')
         check(false,403,'Administrator access denied.')
       }
@@ -79,8 +99,8 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     const [id,version]=(sid&&await redis.get(session(sid))||'').split(':')
     const user=id&&await one('SELECT id,name,access_policy FROM cv_users WHERE id=$1 AND session_version=$2',id,version)
     const me=user&&profile(user)
-    const authorized=me&&!me.suspended&&me.role!=='Seller'
-    if(endpoint==='GET /admin'||endpoint==='GET /admin/')return send(authorized?dashboard:login,'text/html; charset=utf-8')
+    const authorized=me&&!me.suspended&&allowed(me.role)
+    if(endpoint==='GET /admin'||endpoint==='GET /admin/')return send(authorized?(master?dashboard:staffDashboard):login,'text/html; charset=utf-8')
     check(authorized,401,'Sign in to administration.')
     if(endpoint==='POST /admin/logout'){
       await redis.del(session(sid))
@@ -88,7 +108,33 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
       await audit(id,'Admin signed out')
       return send({ok:true})
     }
-    if(endpoint==='GET /admin/app.js')return send(read('admin.js'),'text/javascript; charset=utf-8')
+    if(endpoint==='GET /admin/app.js')return send(read(master?'admin.js':'staff.js'),'text/javascript; charset=utf-8')
+    if(!master){
+      if(endpoint==='GET /admin/api/overview'){
+        const users=await sql(`SELECT u.id,u.name,coalesce((u.access_policy->>'suspended')::boolean,false) AS suspended,
+          u.access_policy->>'pausedBy'=$1 AS reversible,
+          max(a.occurred) FILTER (WHERE a.event IN ('Signed in','Account created')) AS "lastLogin",
+          count(*) FILTER (WHERE a.event LIKE 'AI request completed%' AND a.occurred>=now()-interval '30 days')::int AS requests
+          FROM cv_users u LEFT JOIN cv_audit a ON a.owner=u.id
+          WHERE u.access_policy->>'manager'=$1 AND u.id<>$2 AND u.name<>$3
+            AND NOT coalesce((u.access_policy->>'staff')::boolean,false)
+            AND NOT coalesce((u.access_policy->>'auditor')::boolean,false)
+          GROUP BY u.id ORDER BY u.name`,id,root,internal)
+        return send({name:me.name,writable:me.role==='Admin',users:users.rows})
+      }
+      check(me.role==='Admin'&&endpoint==='POST /admin/api/status',403,'Action unavailable.')
+      const {target,suspended}=await body(req,1024)||{}
+      check(typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target)&&target!==root&&target!==id&&typeof suspended==='boolean',403,'Action unavailable.')
+      await locked(target,async(current,query)=>{
+        const u=(await query('SELECT id,name,access_policy FROM cv_users WHERE id=$1',target)).rows[0]
+        check(u&&u.name!==internal&&profile(u).role==='Seller'&&u.access_policy?.manager===id,403,'Action unavailable.')
+        check(profile(u).suspended!==suspended&&(suspended||u.access_policy.pausedBy===id),409,'Refresh the seller list.')
+        await query('UPDATE cv_users SET access_policy=access_policy||$1::jsonb,session_version=session_version+1 WHERE id=$2',JSON.stringify({suspended,pausedBy:suspended?id:null}),target)
+        await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Seller '+target+(suspended?' suspended':' reactivated'),target,'Administrator updated account access')
+      })
+      return send({ok:true})
+    }
+
     if(endpoint==='GET /admin/api/overview'){
       const users=await sql(`SELECT u.id,u.name,u.access_policy,
         a.last_login,a.last_activity,a.generations,a.generated_images,coalesce(i.bytes,0) AS bytes
@@ -126,13 +172,18 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
       return send({ok:true})
     }
     if(endpoint==='POST /admin/api/account'){
-      const {target,role,suspended,text,images,plan}=data||{}
+      const {target,role,suspended,text,images,plan,manager=''}=data||{}
       check(typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target)&&target!==root,403,'Protected account.')
-      check(['Auditor','Seller'].includes(role)&&typeof suspended==='boolean'&&Number.isInteger(text)&&text>=0&&text<=300&&Number.isInteger(images)&&images>=0&&images<=50&&['Standard','Trial','Custom'].includes(plan),400,'Check account controls.')
+      check(['Admin','Auditor','Seller'].includes(role)&&typeof suspended==='boolean'&&Number.isInteger(text)&&text>=0&&text<=300&&Number.isInteger(images)&&images>=0&&images<=50&&['Standard','Trial','Custom'].includes(plan),400,'Check account controls.')
       await locked(target,async(current,query)=>{
         check(current,404,'Account unavailable.')
-        await query('UPDATE cv_users SET access_policy=$1,session_version=session_version+1 WHERE id=$2',JSON.stringify({auditor:role==='Auditor',suspended,text,images,plan}),target)
-        await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Account '+target+' · '+role+' · '+(suspended?'suspended':'enabled')+' · '+plan+' · limits '+text+'/'+images,target,'Administrator updated account access')
+        check(typeof manager==='string'&&(!manager||role==='Seller'&&manager!==target&&/^[1-9]\d{0,17}$/.test(manager)),400,'Invalid assignment.')
+        if(manager){
+          const assigned=(await query('SELECT id,access_policy FROM cv_users WHERE id=$1 FOR SHARE',manager)).rows[0]
+          check(assigned&&['Admin','Auditor'].includes(profile(assigned).role)&&!profile(assigned).suspended,400,'Assign an enabled admin or auditor.')
+        }
+        await query('UPDATE cv_users SET access_policy=$1,session_version=session_version+1 WHERE id=$2',JSON.stringify({manager,staff:role==='Admin',auditor:role==='Auditor',suspended,text,images,plan}),target)
+        await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Account '+target+' · '+role+' · '+(suspended?'suspended':'enabled')+' · '+plan+' · assigned '+(manager||'none')+' · limits '+text+'/'+images,target,'Administrator updated account access')
       })
       return send({ok:true})
     }

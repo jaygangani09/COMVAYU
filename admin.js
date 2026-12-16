@@ -7,8 +7,8 @@ const line=(k,v)=>'<div class="row line"><span>'+escapeText(k)+'</span><b>'+v+'<
 const tabs=['Overview','Users','Activity','System','Settings']
 let page=0,state,admin,search=''
 async function api(url,body){
-  const res=await fetch('/admin/'+url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Comvayu':'1'},body:body?JSON.stringify(body):undefined})
-  if(res.status===401){location.replace('/admin');throw Error('Session expired')}
+  const res=await fetch('/super-admin/'+url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Comvayu':'1'},body:body?JSON.stringify(body):undefined})
+  if(res.status===401){location.replace('/super-admin');throw Error('Session expired')}
   const result=await res.json()
   if(!res.ok)throw Error(result.error)
   return result
@@ -90,14 +90,17 @@ el('content').onclick=e=>{
   const u=state.users.find(x=>x.id===e.target.dataset.edit)
   if(!u||!admin)return
   const options=(list,value)=>list.map(v=>'<option '+(v===value?'selected':'')+'>'+v+'</option>').join('')
-  dialog('Manage '+u.name,'<label>Role<select name="role">'+options(['Seller','Auditor'],u.role)+'</select></label><p>Auditors can view platform activity and account metadata. They cannot change settings.</p><label>Plan label<select name="plan">'+options(['Standard','Trial','Custom'],u.plan)+'</select></label><p>Labels do not start billing. Set a limit to zero to disable that AI feature.</p><label>Text and analysis requests per hour<input name="text" type="number" min="0" max="300" required value="'+u.text+'"></label><label>Image requests per day<input name="images" type="number" min="0" max="50" required value="'+u.images+'"></label><label><input type="checkbox" name="suspended" '+(u.suspended?'checked':'')+'> Suspend account</label><p>Saving signs this user out on every device.</p>','Save access',async(f,pop)=>{
-    await api('api/account',{target:u.id,role:f.get('role'),plan:f.get('plan'),text:Number(f.get('text')),images:Number(f.get('images')),suspended:f.has('suspended')})
+  dialog('Manage '+u.name,'<label>Role<select name="role">'+options(['Seller','Admin','Auditor'],u.role)+'</select></label><p>Admins can manage assigned sellers. Auditors can only view assigned sellers.</p><label id="assignment">Assigned to<select name="manager"><option value="">Unassigned</option>'+state.users.filter(x=>x.id!==u.id&&['Admin','Auditor'].includes(x.role)&&!x.suspended).map(x=>'<option value="'+x.id+'" '+(u.manager===x.id?'selected':'')+'>'+escapeText(x.name)+' · '+x.role+'</option>').join('')+'</select></label><label>Plan label<select name="plan">'+options(['Standard','Trial','Custom'],u.plan)+'</select></label><p>Labels do not start billing. Set a limit to zero to disable that AI feature.</p><label>Text and analysis requests per hour<input name="text" type="number" min="0" max="300" required value="'+u.text+'"></label><label>Image requests per day<input name="images" type="number" min="0" max="50" required value="'+u.images+'"></label><label><input type="checkbox" name="suspended" '+(u.suspended?'checked':'')+'> Suspend account</label><p>Saving signs this user out on every device.</p>','Save access',async(f,pop)=>{
+    await api('api/account',{target:u.id,role:f.get('role'),manager:f.get('role')==='Seller'?f.get('manager'):'',plan:f.get('plan'),text:Number(f.get('text')),images:Number(f.get('images')),suspended:f.has('suspended')})
     pop.close()
   })
+  const role=el('popup').querySelector('[name=role]')
+  role.onchange=()=>{el('assignment').hidden=role.value!=='Seller'}
+  role.onchange()
 }
 el('nav').onclick=e=>{if(e.target.dataset.tab!==undefined){page=Number(e.target.dataset.tab);render()}}
 el('refresh').onclick=loadState
-el('exit').onclick=async()=>{try{await api('logout',{});location.replace('/admin')}catch(e){error(e)}}
-setTimeout(()=>location.replace('/admin'),1800000)
+el('exit').onclick=async()=>{try{await api('logout',{});location.replace('/super-admin')}catch(e){error(e)}}
+setTimeout(()=>location.replace('/super-admin'),1800000)
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 loadState()
