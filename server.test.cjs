@@ -116,6 +116,7 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await team(a,{...invite,business:home.id})
  await team(b,{action:'accept',business:home.id})
  assert.deepEqual((await (await call('/api/workspace',200,b,'GET',undefined,{'X-Business':home.id})).json()).data,data)
+ {
  const subscribe={action:'subscribe',cycle:'yearly',plan:'Pro',amount:50000}
  const bill=async()=> (await call('/api/billing',200,a)).json()
  await call('/api/billing',409,a,'POST',{...subscribe,amount:1})
@@ -140,6 +141,7 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await call('/api/billing',200,a,'POST',invoice)
  await call('/api/billing',200,a,'POST',{action:'cancel'})
  assert.ok((await bill()).subscription.stopping)
+ }
  await call('/api/logout',200,a,'POST')
  await call('/api/workspace',401,a)
  await stop()
