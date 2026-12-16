@@ -120,6 +120,10 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await team(b,{action:'accept',business:home.id})
  assert.deepEqual((await (await call('/api/workspace',200,b,'GET',undefined,{'X-Business':home.id})).json()).data,data)
  {
+ await team(a,invite)
+ const reserve='reserve'+Date.now()
+ await call('/api/signup',200,'','POST',{...login,name:reserve})
+ await team(a,{...invite,name:reserve},409)
  const subscribe={action:'subscribe',cycle:'yearly',plan:'Pro',amount:50000}
  const bill=async()=> (await call('/api/billing',200,a)).json()
  await call('/api/billing',409,a,'POST',{...subscribe,amount:1})
@@ -139,6 +143,16 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await hook(200)
  assert.equal((await bill()).plan,'Pro')
  assert.equal((await bill()).payments.length,1)
+ assert.equal((await bill()).limits.text,150)
+ await team(a,{...invite,name:reserve})
+ const firstEnd=(await bill()).subscription.expires
+ charge.created_at+=86400
+ charge.payload.subscription.entity.current_end+=86400
+ charge.payload.payment.entity.id='pay_renewed'
+ charge.payload.payment.entity.invoice_id='inv_renewed'
+ await hook(200)
+ assert.equal((await bill()).payments.length,2)
+ assert.ok((await bill()).subscription.expires>firstEnd)
  const invoice={action:'invoice',payment:'pay_mock'}
  await call('/api/billing',404,b,'POST',invoice)
  await call('/api/billing',200,a,'POST',invoice)
@@ -199,6 +213,10 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const source=new Pool({connectionString:process.env.TEST_DATABASE_URL})
  await source.query("UPDATE cv_subscriptions SET expires=now()-interval '1 day' WHERE provider='sub_mock'")
  assert.equal((await (await call('/api/billing',200,fresh)).json()).plan,'Free')
+ const photoId=upload.url.split('/').pop()
+ await source.query('UPDATE cv_images SET bytes=$1 WHERE id=$2',[50*1048576,photoId])
+ await call('/api/images',413,fresh,'POST',png,{'If-Match':synced.revision})
+ await source.query('UPDATE cv_images SET bytes=$1 WHERE id=$2',[png.length,photoId])
  const store=new Map()
  const adapter={list:async()=>[...store.keys()],get:async k=>store.get(k),put:async(k,v)=>store.set(k,v),remove:async k=>store.delete(k)}
  const recovery=new URL(process.env.TEST_DATABASE_URL)

@@ -47,10 +47,10 @@ module.exports=async function billing({sql,one,redis,locked,check,body,env=proce
   async function price(plan,cycle,refresh=false){
     const id=planId(plan,cycle)
     if(!ready||!/^plan_[a-zA-Z0-9]+$/.test(id||''))return null
-    if(!refresh&&cache.get(id)?.until>Date.now())return cache.get(id).amount
+    if(!refresh&&cache.get(id+cycle)?.until>Date.now())return cache.get(id+cycle).amount
     const p=await api('plans/'+id)
     check(p.id===id&&p.period===cycle&&p.interval===1&&p.item?.currency==='INR'&&Number.isSafeInteger(p.item.amount)&&p.item.amount>0,502,'Check the Razorpay plan settings.')
-    cache.set(id,{amount:p.item.amount,until:Date.now()+300000})
+    cache.set(id+cycle,{amount:p.item.amount,until:Date.now()+300000})
     return p.item.amount
   }
   async function latest(owner,q=sql){
