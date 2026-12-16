@@ -11,6 +11,8 @@
 
 !inventory.js
 !analytics.js
+!pwa/
+!pwa/**
 
 !finance.js
 

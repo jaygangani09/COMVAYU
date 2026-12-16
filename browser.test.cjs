@@ -232,6 +232,15 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   const fresh=await (await p.request.get(new URL('/api/workspace',p.url()).href)).json()
   assert.equal(fresh.data[6].filter(t=>t.forecast).length,1)
   assert.ok(fresh.data.forecastRun)
+  for(const width of [320,390,768]){
+    await p.setViewportSize({width,height:780})
+    for(let n=0;n<15;n++){
+      await p.evaluate(n=>go(n),n)
+      const overflow=await p.evaluate(()=>document.documentElement.scrollWidth-innerWidth)
+      assert.ok(overflow<=1,'Overflow '+overflow+' on page '+n+' at '+width)
+    }
+  }
+  await p.setViewportSize({width:1366,height:820})
   await click('Analytics')
   await field('Data source').selectOption('Advertising')
   await field('Group by').selectOption('Day')

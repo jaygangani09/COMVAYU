@@ -226,8 +226,13 @@ async function createApp(folder,invite,secure=true){
   const financeScript=read('finance.js')
   const analyticsScript=read('analytics.js')
   const inventory=read('inventory.js')
-  const dashboard=read('index.html').replace('<script>','<script>window.requireCloud=true</script><script src="/cloud.js"></script><script>')
-  const login=read('login.html'), client=read('cloud.js')
+  const publicAssets=new Map(Object.entries({
+    'manifest.webmanifest':'application/manifest+json','sw.js':'text/javascript','app-install.js':'text/javascript',
+    'offline.html':'text/html; charset=utf-8','icon-180.png':'image/png','icon-192.png':'image/png','icon-512.png':'image/png'
+  }).map(([file,type])=>['GET /'+file,[fs.readFileSync(path.join(__dirname,'pwa',file)),type]]))
+  const installHead='<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png"><link rel="icon" href="/icon-192.png"><meta name="theme-color" content="#6544e9"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="COMVAYU"><script defer src="/app-install.js"></script>'
+  const dashboard=read('index.html').replace('</head>',installHead+'</head>').replace('<script>','<script>window.requireCloud=true</script><script src="/cloud.js"></script><script>')
+  const login=read('login.html').replace('<title>',installHead+'<title>').replace('</main>','<button type="button" data-install style="color:#583acf;background:white;margin:0">Install COMVAYU</button></main>'), client=read('cloud.js')
   const activation=login.split('<button id="toggle">')[0].replace('Welcome back','Set up your account')
     .replace('Sign in to your private listing workspace.','Enter the username and one-time code you received. Choose your own password.')
     .replace('hidden id="invitation"','id="invitation"').replace('Invitation code','Setup code').replace('disabled></label>','required></label>')
@@ -269,6 +274,7 @@ async function createApp(folder,invite,secure=true){
     }
     try{
       const route=req.method+' '+req.url
+      if(publicAssets.has(route))return send(...publicAssets.get(route))
       const sid=hash(req.headers.cookie?.match(/(?:^|; *)cv_session=([a-f0-9]{64})(?:;|$)/)?.[1]||'')
       const cookie=(v,age)=>res.setHeader('Set-Cookie','cv_session='+v+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''))
 
