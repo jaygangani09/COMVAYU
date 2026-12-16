@@ -181,3 +181,11 @@ Go to /super-admin and sign in separately using the authorized account. The 30-m
 - / remains the seller dashboard. Seller records, images and business data are outside the normal administration API.
 
 In the owner dashboard, open Users → Manage on a registered account, select Admin or Auditor and save. For a new account, invite the person to register first. Next, open Manage on each seller, select Assigned to and save. Each seller can have one assignment. Saving access ends that user's sessions. Admins can suspend assigned sellers and reverse only suspensions they applied. Auditors have read-only access. Demoting an admin to Seller removes their assignments. Existing auditors need explicit assignments to see sellers.
+
+## Super Admin account operations
+
+In /super-admin choose Add Admin or Add Seller. This creates a pending account with a reserved username. Share the /activate page, username and single-use code privately with the recipient. Codes expire after 24 hours. New code invalidates the prior code. Setup sends the recipient to the appropriate sign-in page. Public invitation registration is separate from direct provisioning.
+
+Users → Monitor shows the most recent 100 events, last sign-in and activity, AI totals and image storage. Sign out all sessions revokes access tokens without changing the password. The CSV export includes the filtered directory and excludes passwords and setup codes.
+
+Deactivate blocks sign-in and keeps assignments. Activate restores sign-in. Remove archives the account, reserves the username, ends existing sessions, invalidates setup codes and clears assignments without deleting business records. Select Removed in the status filter to restore. Restored accounts require Activate or a new setup code. The Super Admin account is protected from these operations.

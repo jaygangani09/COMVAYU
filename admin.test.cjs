@@ -90,7 +90,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await click('Manage')
   await page.getByLabel('Suspend account').check()
   await click('Save access')
-  await page.getByText('Suspended',{exact:true}).first().waitFor()
+  await page.locator('#directory').getByText('Suspended',{exact:true}).waitFor()
   await call('/api/login',403,'',seller)
   const operator={name:'operator'+Date.now(),password,invite:'invite'}
   await call('/api/signup',200,'',operator)
