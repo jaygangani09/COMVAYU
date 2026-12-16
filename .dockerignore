@@ -24,6 +24,7 @@
 !admin.cjs
 
 !staff.js
+!notifications.cjs
 !billing.cjs
 !teams.cjs
 !staff.html

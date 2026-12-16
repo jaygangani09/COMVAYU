@@ -20,9 +20,16 @@ async function call(path,status,cookie='',method='GET',payload,extra={}){
  return response
 }
 test('private cloud storage survives restart and separates accounts',async t=>{
+ const mail=[]
+ process.env.RESEND_API_KEY='fake-key'
+ process.env.COMVAYU_EMAIL_FROM='test@example.invalid'
  const realFetch=global.fetch
  Object.assign(process.env,{RAZORPAY_KEY_ID:'rzp_test_mock',RAZORPAY_KEY_SECRET:'mock',RAZORPAY_MODE:'test',RAZORPAY_WEBHOOK_SECRET:'mock-hook',RAZORPAY_PLAN_PRO_YEARLY:'plan_mock'})
  global.fetch=async(url,options)=>{
+   if(url==='https://api.resend.com/emails'){
+     mail.push(JSON.parse(options.body))
+     return Response.json({id:'mock'})
+   }
    if(url.endsWith('/plans/plan_mock'))return Response.json({id:'plan_mock',period:'yearly',interval:1,item:{amount:50000,currency:'INR'}})
    if(url.endsWith('/subscriptions')){
      assert.equal(JSON.parse(options.body).total_count,10)
@@ -35,6 +42,8 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  try{await start()}finally{
    global.fetch=realFetch
    delete process.env.RAZORPAY_MODE
+   delete process.env.RESEND_API_KEY
+   delete process.env.COMVAYU_EMAIL_FROM
  }
  t.after(async()=>{if(server.listening)await stop();fs.rmSync(dir,{recursive:true})})
  await call('/health',200)
@@ -51,6 +60,13 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  for(const k of ['HttpOnly','SameSite=Strict','Secure'])assert.ok(header.includes(k))
  const a=header.split(';')[0]
  assert.match(await (await call('/',200,a)).text(),/cloud.js/)
+ const inbox=async cookie=>(await call('/api/notifications',200,cookie)).json()
+ const update=(cookie,payload,status=200)=>call('/api/notifications',status,cookie,'POST',payload)
+ await update(a,{action:'code',email:'seller@example.invalid'})
+ assert.equal(mail.length,1)
+ await update(a,{action:'verify',code:mail[0].text.match(/[0-9]{6}/)[0]})
+ await update(a,{action:'preferences',topics:['Orders']})
+ assert.deepEqual((await inbox(a)).preferences.topics,['Orders'])
  const state=await (await call('/api/workspace',200,a)).json()
  await call('/api/ai',200,a)
  await call('/api/ai',409,a,'POST',{})
@@ -84,6 +100,15 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await call(image.url,404,b)
  await call(image.url,401)
  await call('/api/workspace',409,b,'PUT',{...state,data})
+ const firstNotice=(await inbox(a)).items.find(n=>n.title==='New order')
+ assert.ok(firstNotice)
+ await update(b,{action:'seen',target:firstNotice.id,seen:true},404)
+ await update(a,{action:'seen',target:firstNotice.id,seen:true})
+ assert.equal((await inbox(a)).unread,0)
+ await update(a,{action:'seen',target:firstNotice.id,seen:false})
+ assert.equal((await inbox(a)).unread,1)
+ await update(a,{action:'all'})
+ assert.equal((await inbox(a)).unread,0)
  const team=(cookie,payload,status=200)=>call('/api/businesses',status,cookie,'POST',payload).then(r=>r.json())
  const employee=(await (await call('/api/workspace',200,b)).json()).name
  const home=(await (await call('/api/businesses',200,a)).json()).businesses[0]
@@ -97,6 +122,7 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await work(b,403)
  const invite={action:'invite',name:employee,business,role:'Viewer'}
  await team(a,invite)
+ assert.ok((await inbox(b)).items.some(n=>n.title==='Business invitation'))
  await work(b,403)
  await team(b,{action:'accept',business})
  assert.equal((await work(b)).business.role,'Viewer')
@@ -143,6 +169,11 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await hook(200)
  assert.equal((await bill()).plan,'Pro')
  assert.equal((await bill()).payments.length,1)
+ assert.equal((await inbox(a)).items.filter(n=>n.title==='Payment received').length,1)
+ charge.event='subscription.pending'
+ await hook(200)
+ assert.ok((await inbox(a)).items.some(n=>n.title==='Payment failed'))
+ charge.event='subscription.charged'
  assert.equal((await bill()).limits.text,150)
  await team(a,{...invite,name:reserve})
  const firstEnd=(await bill()).subscription.expires
@@ -217,6 +248,14 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await source.query('UPDATE cv_images SET bytes=$1 WHERE id=$2',[50*1048576,photoId])
  await call('/api/images',413,fresh,'POST',png,{'If-Match':synced.revision})
  await source.query('UPDATE cv_images SET bytes=$1 WHERE id=$2',[png.length,photoId])
+ const sql=(q,...args)=>source.query(q,args)
+ const alerts=await require('./notifications.cjs')({sql,one:async(...args)=>(await sql(...args)).rows[0],env:{RESEND_API_KEY:'fake',COMVAYU_EMAIL_FROM:'test@example.invalid'},transport:async(url,options)=>{mail.push(JSON.parse(options.body));return {ok:true}}})
+ await alerts.remind()
+ await alerts.remind()
+ assert.equal((await inbox(fresh)).items.filter(n=>n.title==='Subscription term ended').length,1)
+ await alerts.deliver()
+ assert.ok(mail.slice(1).some(m=>m.subject.includes('New order')))
+ assert.ok(mail.slice(1).every(m=>m.subject.includes('New order')))
  const store=new Map()
  const adapter={list:async()=>[...store.keys()],get:async k=>store.get(k),put:async(k,v)=>store.set(k,v),remove:async k=>store.delete(k)}
  const recovery=new URL(process.env.TEST_DATABASE_URL)
@@ -243,6 +282,7 @@ test('private cloud storage survives restart and separates accounts',async t=>{
    await backup.restore(destination,target,adapter,prefix)
    const recovered=(await destination.query('SELECT workspace FROM cv_users WHERE name=$1',[login.name])).rows[0]
    assert.deepEqual(recovered.workspace,synced.data)
+   assert.ok((await destination.query('SELECT id FROM cv_notifications')).rowCount>0)
    assert.equal((await destination.query("SELECT count(*) AS n FROM cv_payments WHERE payment='pay_mock'")).rows[0].n,'1')
    assert.deepEqual((await destination.query('SELECT workspace FROM cv_businesses WHERE id=$1',[business])).rows[0].workspace,teamData)
    assert.equal((await destination.query('SELECT role FROM cv_members WHERE business=$1 AND accepted',[home.id])).rows[0].role,'Viewer')

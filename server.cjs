@@ -155,6 +155,8 @@ async function createApp(folder,invite,secure=true){
       check(Buffer.byteLength(JSON.stringify(feed))<3900000,413,'Sync batch too large')
       const preview=markets.merge(JSON.parse(current.workspace),feed)
       check(valid(preview)&&Buffer.byteLength(JSON.stringify(preview))<3900000,409,'Check workspace capacity')
+      const prior=previous?markets.merge(JSON.parse(current.workspace),previous):JSON.parse(current.workspace)
+      await notifications.workspace(query,account,prior,preview)
       await query('UPDATE cv_users SET market_feed=$1 WHERE id=$2',JSON.stringify(feed),account)
     })
     await status(name,(batch.orders||[]).length+' lines · '+(batch.offers||[]).length+' offers')
@@ -245,9 +247,10 @@ async function createApp(folder,invite,secure=true){
   let busy=0
   const backupHealth={state:process.env.CV_BACKUP_BUCKET?'Checking':'Not configured',verified:null}
 
-  const billing=await require('./billing.cjs')({sql,one,redis,locked,check,body})
-  const administration=await require('./admin.cjs')({billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
-  const teams=await require('./teams.cjs')({billing,sql,one,token,check,body,locked,root:administration.root})
+  const notifications=await require('./notifications.cjs')({sql,one,redis,check,body,locked})
+  const billing=await require('./billing.cjs')({notifications,sql,one,redis,locked,check,body})
+  const administration=await require('./admin.cjs')({notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
+  const teams=await require('./teams.cjs')({notifications,billing,sql,one,token,check,body,locked,root:administration.root})
   const server=http.createServer(async(req,res)=>{
     if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000')
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()')
@@ -340,6 +343,7 @@ async function createApp(folder,invite,secure=true){
       check(!user?.access_policy?.suspended,403,'Account suspended.')
       if(route==='GET /'||route==='GET /index.html')return send(user?dashboard:login,'text/html; charset=utf-8')
       check(user,401,'Session expired. Sign in again.')
+      if(route==='POST /api/notifications'||(req.method==='GET'&&/^\/api\/notifications(?:\/count|\?before=[1-9]\d{0,17})?$/.test(req.url)))return send(await notifications.inbox(user,req))
       if(route==='GET /api/activity'){
         const result=await sql('SELECT occurred,event FROM cv_audit WHERE owner=$1 ORDER BY id DESC LIMIT 100',user.id)
         return send({events:result.rows,backup:backupHealth})
@@ -418,8 +422,9 @@ async function createApp(folder,invite,secure=true){
           check(next&&next.length>=previous.stock.length&&require('node:util').isDeepStrictEqual(previous.stock,next.slice(0,previous.stock.length)),409,'Stock history changed. Reload and record a new movement.')
         }
         const revision=token()
-        const result=await write(async(_,q)=>{
+        const result=await write(async(current,q)=>{
           const updated=await q('UPDATE '+table+' SET workspace=$1,revision=$2 WHERE id=$3 AND revision=$4',JSON.stringify(payload.data),revision,record,String(payload.revision))
+          if(updated.rowCount)await notifications.workspace(q,user.id,JSON.parse(current.workspace),payload.data,business?.name)
           if(updated.rowCount&&business)await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',user.id,'Workspace saved · '+business.name+' · '+actor.name)
           return updated
         })
@@ -478,6 +483,20 @@ async function createApp(folder,invite,secure=true){
     server.once('listening',poll)
     server.once('close',()=>clearInterval(timer))
   }
+  const jobs=[]
+  function schedule(fn,interval){
+    let busy=false
+    const run=async()=>{
+      if(busy)return
+      busy=true
+      try{await fn()}catch{console.warn('Notification job interrupted',fn.name)}finally{busy=false}
+    }
+    jobs.push(setInterval(run,interval))
+    server.once('listening',run)
+  }
+  schedule(notifications.remind,3600000)
+  schedule(notifications.deliver,30000)
+  server.once('close',()=>jobs.forEach(clearInterval))
   server.headersTimeout=15000
   server.requestTimeout=60000
   server.keepAliveTimeout=5000

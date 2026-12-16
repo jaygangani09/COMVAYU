@@ -3,7 +3,7 @@ const path=require('node:path')
 const {createHash,randomUUID}=require('node:crypto')
 const {gzipSync,gunzipSync}=require('node:zlib')
 const root='comvayu/v1/'
-const tables=['cv_users','cv_businesses','cv_members','cv_subscriptions','cv_payments','cv_images','cv_audit']
+const tables=['cv_users','cv_businesses','cv_members','cv_subscriptions','cv_payments','cv_notifications','cv_images','cv_audit']
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex')
 const objectPath=/^comvayu\/v1\/\d{13}-[a-f0-9-]{36}\/(manifest.json|[0-9]+\.gz|[a-f0-9]{64})$/
 function bucket(){
@@ -71,7 +71,7 @@ async function restore(pool,folder,store,prefix){
   }
   try{
     await client.query('BEGIN')
-    await client.query('LOCK TABLE cv_users,cv_businesses,cv_members,cv_subscriptions,cv_payments,cv_images,cv_audit IN ACCESS EXCLUSIVE MODE')
+    await client.query('LOCK TABLE cv_users,cv_businesses,cv_members,cv_subscriptions,cv_payments,cv_notifications,cv_images,cv_audit IN ACCESS EXCLUSIVE MODE')
     for(const table of tables){
       if((await client.query('SELECT 1 FROM '+table+' LIMIT 1')).rowCount)throw Error('Recovery database must be empty')
     }
@@ -88,7 +88,8 @@ async function restore(pool,folder,store,prefix){
       await fs.writeFile(path.join(folder,image.name),await read(image),{flag:'wx',mode:0o600})
     }
     if(ids.size)throw Error('Missing images')
-    for(const t of ['cv_users','cv_businesses','cv_members','cv_subscriptions','cv_payments','cv_audit'])await client.query("SELECT setval(pg_get_serial_sequence('"+t+"','id'),coalesce(max(id),0)+1,false) FROM "+t)
+    for(const t of ['cv_users','cv_businesses','cv_members','cv_subscriptions','cv_payments','cv_notifications','cv_audit'])await client.query("SELECT setval(pg_get_serial_sequence('"+t+"','id'),coalesce(max(id),0)+1,false) FROM "+t)
+    await client.query('UPDATE cv_notifications SET delivery=NULL')
     await client.query('UPDATE cv_users SET session_version=session_version+1')
     await client.query('ALTER TABLE cv_users ENABLE TRIGGER cv_account_activity')
     await client.query('ALTER TABLE cv_images ENABLE TRIGGER cv_image_activity')

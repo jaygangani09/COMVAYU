@@ -188,6 +188,11 @@ function dialog(title,fields,label,submit){
     try{await submit(f,pop);await loadState()}catch(err){pop.querySelector('[role=alert]').textContent=err.message;e.submitter.disabled=false}
   }
 }
+el('announce').onclick=()=>dialog('Platform announcement','<p>This goes to all active sellers.</p><label>Message<input name="message" required maxlength="500"></label>','Send announcement',async(f,pop)=>{
+  const result=await api('api/announce',{message:f.get('message')})
+  pop.innerHTML='<h2>Announcement sent to '+result.count+' sellers</h2><button id="done">Close</button>'
+  el('done').onclick=()=>pop.close()
+})
 el('newAdmin').onclick=()=>addAccount('Admin')
 el('newSeller').onclick=()=>addAccount('Seller')
 el('invite').onclick=()=>dialog('Invite user','<label>New username<input name="name" minlength="3" maxlength="48" required></label><p>Creates a single-use code for this username, valid for 24 hours. Share it privately.</p>','Create invitation',async(f,pop)=>{

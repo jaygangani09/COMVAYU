@@ -57,6 +57,7 @@ async function refresh(){
     const data=await request('api/overview')
     get('addSeller').hidden=!data.canCreate
     accounts=data.users;writable=data.writable
+    get('announce').hidden=!writable
     get('identity').textContent=data.name
     const suspended=accounts.filter(a=>a.suspended).length
     const metrics=[[writable?'Sellers you created':'Assigned sellers',accounts.length],['Enabled',accounts.length-suspended],['Suspended',suspended],['AI completions · 30 days',accounts.reduce((sum,x)=>sum+x.requests,0)]]
@@ -126,6 +127,22 @@ get('rows').onclick=async e=>{
   e.target.disabled=true
   try{await request('api/status',{target:a.id,suspended:!a.suspended});await refresh()}
   catch(err){showError(err);e.target.disabled=false}
+}
+get('announce').onclick=()=>{
+  get('announcementForm').reset()
+  get('announcementForm').querySelector('[role=alert]').textContent=''
+  get('announcement').showModal()
+}
+get('dismiss').onclick=()=>get('announcement').close()
+get('announcementForm').onsubmit=async e=>{
+  e.preventDefault()
+  e.submitter.disabled=true
+  try{
+    const result=await request('api/announce',Object.fromEntries(new FormData(e.target)))
+    get('announcement').close()
+    get('notice').textContent='Announcement sent to '+result.count+' sellers.'
+  }catch(err){e.target.querySelector('[role=alert]').textContent=err.message}
+  finally{e.submitter.disabled=false}
 }
 get('exit').onclick=async()=>{try{await request('logout',{});location.replace(base)}catch(e){showError(e)}}
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})

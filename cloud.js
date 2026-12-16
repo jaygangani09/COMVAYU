@@ -28,6 +28,7 @@ const cloud={
     this.markets=state.marketplaces
     this.syncError=state.syncError
     this.name=state.name
+    this.refreshCount()
     this.revision=state.revision
     return state.data||{1:[],2:[],3:[],4:[],6:[],7:[],history:[]}
   },
@@ -46,6 +47,7 @@ const cloud={
       if(this.failed)return
       const result=await this.request('/api/workspace',{method:'PUT',headers:{'Content-Type':'application/json'},body:'{"revision":"'+this.revision+'","data":'+frozen+'}'})
       this.revision=result.revision
+      this.refreshCount()
     }).catch(e=>{
       this.failed=true
       this.error=e.message
@@ -521,4 +523,59 @@ cloud.billing=async function(cycle='monthly'){
       }catch(err){panel.querySelector('[role=alert]').textContent=err.message;btn.disabled=false}
     }
   }catch(err){alert(err.message)}
+}
+
+cloud.unread=0
+cloud.bell=function(){
+  return '<button aria-label="Notifications" title="Notifications" onclick="cloud.inbox()" style="position:relative;padding:8px;flex-shrink:0"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 21h4"/></svg><span id="unreadCount" aria-live="polite" style="position:absolute;right:-6px;top:-6px;font-size:11px;background:#6043db;color:white;border-radius:16px;line-height:18px;min-width:18px" '+(this.unread?'':'hidden')+'>'+this.unread+'</span></button>'
+}
+cloud.count=function(n){
+  this.unread=n
+  const badge=document.getElementById('unreadCount')
+  if(badge){badge.hidden=!n;badge.textContent=n}
+}
+cloud.refreshCount=async function(){
+  if(!this.name||document.hidden)return
+  try{this.count((await this.request('/api/notifications/count')).unread)}catch{}
+}
+setInterval(()=>cloud.refreshCount(),30000)
+document.addEventListener('visibilitychange',()=>cloud.refreshCount())
+cloud.inbox=async function(cursor='',mode='history',notice=''){
+  try{
+    const data=await this.request('/api/notifications'+(cursor?'?before='+cursor:''))
+    this.count(data.unread)
+    const action=(label,key)=>'<button type="button" data-action="'+key+'">'+label+'</button>'
+    const prefs=data.preferences
+    const history=data.items.map(n=>'<div style="border-bottom:1px solid #dedeea;padding:14px;border-radius:10px;overflow-wrap:anywhere;background:'+(n.seen?'transparent':'#f2f0ff')+'">'+
+      '<div class="row wrap"><b>'+E(n.title)+'</b><small>'+new Date(n.created).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'})+' IST</small></div>'+
+      '<p style="white-space:pre-wrap">'+E(n.message)+'</p><div class="row wrap"><small>'+E(n.category)+'</small>'+action(n.seen?'Mark unread':'Mark read',n.id)+'</div></div>').join('')
+    const settings=(data.enabled?'':'<p>Email delivery is not configured. In-app alerts are active.</p>')+
+      (prefs?'<p>Verified · '+E(prefs.email)+'</p><form data-type="preferences">'+data.categories.map(c=>'<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="topics" value="'+c+'" style="width:auto" '+(prefs.topics.includes(c)?'checked':'')+'>'+c+'</label>').join('')+'<button class="primary">Save preferences</button></form>'+action('Remove address','disconnect'):
+      data.enabled?'<form data-type="code"><label>Email address<input name="email" type="email" required maxlength="254"></label><button>Send verification code</button></form><form data-type="verify"><label>Verification code<input name="code" autocomplete="one-time-code" inputmode="numeric" required pattern="[0-9]{6}"></label><button class="primary">Verify email</button></form>':'')
+    show('Notifications','<div id="inbox"><div class="row wrap">'+action('History · '+data.unread+' unread','history')+action('Email preferences','email')+'</div><p role="status">'+E(notice)+'</p>'+
+      (mode==='email'?settings:(data.unread?action('Mark all read','all'):'')+(history||'<p>No notifications yet.</p>')+(data.more?action('Older notifications','older'):'')+(cursor?action('Latest','history'):''))+'</div>')
+    const box=document.getElementById('inbox')
+    const post=async payload=>{
+      if(box.inert)return
+      box.inert=true
+      try{
+        await this.request('/api/notifications',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+        if(box.isConnected&&modal.open)await this.inbox(cursor,mode,({code:'Code sent. It expires in 10 minutes.',verify:'Verified. Choose your email categories.',preferences:'Preferences saved.',disconnect:'Address removed.'})[payload.action])
+      }catch(e){box.querySelector('[role=status]').textContent=e.message}
+      finally{box.inert=false}
+    }
+    box.onclick=e=>{
+      const key=e.target.dataset.action
+      if(!key)return
+      if(key==='history'||key==='email')return this.inbox('',key)
+      if(key==='older')return this.inbox(data.items.at(-1).id)
+      const item=data.items.find(n=>n.id===key)
+      return post(item?{action:'seen',target:item.id,seen:!item.seen}:{action:key})
+    }
+    box.onsubmit=e=>{
+      e.preventDefault()
+      const f=new FormData(e.target)
+      post({action:e.target.dataset.type,...Object.fromEntries(f),topics:f.getAll('topics')})
+    }
+  }catch(e){alert(e.message)}
 }

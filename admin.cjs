@@ -1,5 +1,5 @@
 const {timingSafeEqual}=require('node:crypto')
-module.exports=async function administration({billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder}){
+module.exports=async function administration({notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder}){
   await sql('ALTER TABLE cv_users ADD COLUMN IF NOT EXISTS access_policy jsonb')
   const reserved=(process.env.COMVAYU_ADMIN_USER||'').trim().toLowerCase()
   // This internal name cannot pass seller registration or seller login validation.
@@ -199,6 +199,10 @@ module.exports=async function administration({billing,sql,one,redis,read,check,b
     const authorized=me&&!me.suspended&&allowed(me.role)
     if(endpoint==='GET /admin'||endpoint==='GET /admin/')return send(authorized?(master?dashboard:staffDashboard):login,'text/html; charset=utf-8')
     check(authorized,401,'Sign in to administration.')
+    if(endpoint==='POST /admin/api/announce'){
+      check(master||me.role==='Admin',403,'Action unavailable.')
+      return send(await notifications.announce(me,master,root,req))
+    }
     if(endpoint==='POST /admin/logout'){
       await redis.del(session(sid))
       cookie('',0)

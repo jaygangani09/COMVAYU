@@ -1,5 +1,5 @@
 'use strict'
-module.exports=async function teams({billing,sql,one,token,check,body,locked,root}){
+module.exports=async function teams({notifications,billing,sql,one,token,check,body,locked,root}){
   await sql(`
     CREATE TABLE IF NOT EXISTS cv_businesses(
       id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -71,6 +71,7 @@ module.exports=async function teams({billing,sql,one,token,check,body,locked,roo
       const result=action==='remove'?await q('DELETE FROM cv_members WHERE business=$1 AND employee=$2',...args):
         await q(action==='invite'?'INSERT INTO cv_members(business,employee,role) VALUES($1,$2,$3) ON CONFLICT DO NOTHING':'UPDATE cv_members SET role=$3 WHERE business=$1 AND employee=$2',...args,role)
       check(result.rowCount,409,'Team changed or already invited. Refresh the team.')
+      if(action==='invite')await notifications.add(q,employee.id,'Team','Business invitation',actor.name+' invited you to '+b.name+' as '+role+'. Open Businesses and team to respond.')
       await log(b.name+' · '+action+' · '+employee.name+(action==='remove'?'':' · '+role))
       return {ok:true}
     })

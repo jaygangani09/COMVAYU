@@ -18,7 +18,7 @@ function nextPeriod(start,cycle){
   d.setUTCDate(Math.min(day,end.getUTCDate()))
   return d
 }
-module.exports=async function billing({sql,one,redis,locked,check,body,env=process.env,transport=fetch}){
+module.exports=async function billing({notifications,sql,one,redis,locked,check,body,env=process.env,transport=fetch}){
   await sql(`
     CREATE TABLE IF NOT EXISTS cv_subscriptions(
       id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, owner bigint NOT NULL REFERENCES cv_users(id),
@@ -120,6 +120,7 @@ module.exports=async function billing({sql,one,redis,locked,check,body,env=proce
         const result=await api('subscriptions/'+sub.provider+'/cancel',{cancel_at_cycle_end:defer})
         check(result.id===sub.provider,502,'Cancellation not confirmed.')
         await q('UPDATE cv_subscriptions SET stopping=true,renews=NULL,status=$2,checkout=NULL WHERE id=$1',sub.id,result.status)
+        await notifications.add(q,owner,'Subscriptions','Cancellation requested',sub.plan+' · renewal stopped')
         await log('Subscription cancellation requested · '+sub.plan)
         return {ok:true}
       }
@@ -132,6 +133,7 @@ module.exports=async function billing({sql,one,redis,locked,check,body,env=proce
         const end=plan==='Free'?null:nextPeriod(renew&&sub.expires>new Date()?sub.expires:new Date(),cycle)
         if(sub&&!sub.provider)await q("UPDATE cv_subscriptions SET status='replaced' WHERE id=$1",sub.id)
         await q("INSERT INTO cv_subscriptions(owner,plan,cycle,status,expires) VALUES($1,$2,$3,'manual',$4)",owner,plan,cycle,end)
+        await notifications.add(q,owner,'Subscriptions','Subscription updated',plan==='Free'?'Your account is now on Free.':plan+' · '+cycle+' · ends '+end.toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'}))
         await log('Manual subscription · '+action+' · '+plan+' · '+cycle)
         return {ok:true}
       }
@@ -160,10 +162,14 @@ module.exports=async function billing({sql,one,redis,locked,check,body,env=proce
     await locked(row.owner,async(_,q)=>{
       const sub=(await q('SELECT * FROM cv_subscriptions WHERE provider=$1',s.id)).rows[0]
       check(s.plan_id===sub.remote_plan&&Number.isSafeInteger(e.created_at),400,'Mismatched subscription.')
+      if(['subscription.pending','subscription.halted'].includes(e.event)){
+        await notifications.add(q,row.owner,'Payments','Payment failed',sub.plan+' · Review your payment method in Razorpay.','failure:'+sub.id+':'+(p?.id||e.created_at))
+      }
       if(e.event==='subscription.charged'){
         check(p?.status==='captured'&&p.currency==='INR'&&p.amount===sub.price&&p.id&&Number.isSafeInteger(s.current_end)&&Number.isSafeInteger(p.created_at),400,'Unverified charge.')
         const added=await q('INSERT INTO cv_payments(subscription,payment,invoice,amount,paid) VALUES($1,$2,$3,$4,to_timestamp($5)) ON CONFLICT DO NOTHING',sub.id,p.id,p.invoice_id,p.amount,p.created_at)
         if(added.rowCount){
+          await notifications.add(q,row.owner,'Payments','Payment received',sub.plan+' · ₹'+(p.amount/100).toFixed(2)+' · '+sub.cycle)
           await q('UPDATE cv_subscriptions SET expires=greatest(expires,to_timestamp($2)),checkout=NULL WHERE id=$1',sub.id,s.current_end)
           await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',row.owner,'Payment captured · '+sub.plan+' · '+sub.cycle)
         }
