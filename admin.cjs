@@ -182,6 +182,9 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
           const assigned=(await query('SELECT id,access_policy FROM cv_users WHERE id=$1 FOR SHARE',manager)).rows[0]
           check(assigned&&['Admin','Auditor'].includes(profile(assigned).role)&&!profile(assigned).suspended,400,'Assign an enabled admin or auditor.')
         }
+        if(role==='Seller'){
+          await query("UPDATE cv_users SET access_policy=access_policy-'manager'-'pausedBy' WHERE access_policy->>'manager'=$1",target)
+        }
         await query('UPDATE cv_users SET access_policy=$1,session_version=session_version+1 WHERE id=$2',JSON.stringify({manager,staff:role==='Admin',auditor:role==='Auditor',suspended,text,images,plan}),target)
         await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Account '+target+' · '+role+' · '+(suspended?'suspended':'enabled')+' · '+plan+' · assigned '+(manager||'none')+' · limits '+text+'/'+images,target,'Administrator updated account access')
       })

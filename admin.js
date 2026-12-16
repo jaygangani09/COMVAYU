@@ -5,7 +5,7 @@ const mb=n=>(Number(n)/1048576).toFixed(2)+' MB'
 const badge=(label,ok=true)=>'<span class="tag '+(ok?'':'warn')+'">'+escapeText(label)+'</span>'
 const line=(k,v)=>'<div class="row line"><span>'+escapeText(k)+'</span><b>'+v+'</b></div>'
 const tabs=['Overview','Users','Activity','System','Settings']
-let page=0,state,admin,search=''
+let page=0,state,admin,search='',roleFilter=''
 async function api(url,body){
   const res=await fetch('/super-admin/'+url,{method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Comvayu':'1'},body:body?JSON.stringify(body):undefined})
   if(res.status===401){location.replace('/super-admin');throw Error('Session expired')}
@@ -25,9 +25,10 @@ function system(){
     Object.entries({Ollama:state.ai.text,Cloudflare:state.ai.image,...state.enabled}).map(([k,v])=>line(k,badge(v?'Configured':'Not configured',v))).join('')+line('Marketplace imports',state.settings.polling?'Enabled':'Paused')+'<p>Configuration shows credential availability. Live provider requests are not issued here.</p></article></div>'
 }
 function listing(){
-  const users=state.users.filter(u=>u.name.includes(search.toLowerCase().trim()))
+  const managers=new Map(state.users.filter(u=>['Admin','Auditor'].includes(u.role)).map(u=>[u.id,u.name]))
+  const users=state.users.filter(u=>(!roleFilter||u.role===roleFilter)&&u.name.includes(search.toLowerCase().trim()))
   if(!users.length)return '<p>No matching users.</p>'
-  return table(['Account','Access','Status','Last login · IST','AI · 30 days','Image generations','Image storage','Text / h · Images / day',''],users.map(u=>'<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+badge(u.suspended?'Suspended':'Enabled',!u.suspended)+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+u.generatedImages+'</td><td>'+mb(u.bytes)+'</td><td>'+u.text+' · '+u.images+'</td><td>'+(admin&&u.role!=='Super Admin'?'<button data-edit="'+u.id+'">Manage</button>':'')+'</td></tr>').join(''))
+  return table(['Account','Access','Assigned to','Status','Last login · IST','AI · 30 days','Image generations','Image storage','Text / h · Images / day',''],users.map(u=>'<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+(u.role==='Seller'?escapeText(managers.get(u.manager)||'Unassigned'):'—')+'</td><td>'+badge(u.suspended?'Suspended':'Enabled',!u.suspended)+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+u.generatedImages+'</td><td>'+mb(u.bytes)+'</td><td>'+u.text+' · '+u.images+'</td><td>'+(admin&&u.role!=='Super Admin'?'<button data-edit="'+u.id+'">Manage</button>':'')+'</td></tr>').join(''))
 }
 function render(){
   el('nav').innerHTML=tabs.slice(0,admin?5:4).map((s,i)=>'<button data-tab="'+i+'" class="'+(i===page?'on':'')+'">'+s+'</button>').join('')
@@ -37,7 +38,9 @@ function render(){
     const metrics=[['Registered users',users.length],['Enabled accounts',users.length-suspended],['Suspended',suspended],['AI completions · 30 days',users.reduce((s,u)=>s+u.generations,0)]]
     el('content').innerHTML='<div class="cards">'+metrics.map(([k,v])=>'<article>'+k+'<b>'+v+'</b></article>').join('')+'</div>'+system()+activity(6)
   }else if(page===1){
-    el('content').innerHTML='<article><div class="row"><h2>Account directory</h2><input id="search" aria-label="Search users" placeholder="Search usernames"></div><div id="directory">'+listing()+'</div></article>'
+    el('content').innerHTML='<article><div class="row"><h2>Account directory</h2><select id="roleFilter" aria-label="Filter by role"><option value="">All roles</option><option>Admin</option><option>Seller</option><option>Auditor</option></select><input id="search" aria-label="Search users" placeholder="Search usernames"></div><div id="directory">'+listing()+'</div></article>'
+    el('roleFilter').value=roleFilter
+    el('roleFilter').onchange=e=>{roleFilter=e.target.value;el('directory').innerHTML=listing()}
     el('search').value=search
     el('search').oninput=e=>{search=e.target.value;el('directory').innerHTML=listing()}
   }else if(page===2)el('content').innerHTML=activity(100)
