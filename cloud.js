@@ -57,7 +57,7 @@ const cloud={
   },
   account(){
     if(this.failed)return this.recover()
-    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+button('Businesses and team','cloud.teams()')+'<br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+(this.viewer?'':'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p>')+'<br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Security and activity','cloud.security()')+'<br>'+button('Sign out','cloud.logout()'))
+    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+button('Billing and usage','cloud.billing()')+'<br>'+button('Businesses and team','cloud.teams()')+'<br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+(this.viewer?'':'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p>')+'<br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Security and activity','cloud.security()')+'<br>'+button('Sign out','cloud.logout()'))
   },
   async security(){
     await this.queue
@@ -106,7 +106,7 @@ const cloud={
     try{
       const files=await this.request('/api/images'), records=JSON.stringify(d)
       const used=files.reduce((total,f)=>total+f.bytes,0)
-      show('Private images','<p>'+(used/1048576).toFixed(2)+' of 50 MB used. Select an image to view or save a copy.</p>'+files.map((f,i)=>{
+      show('Private images','<p>'+(used/1048576).toFixed(2)+' MB used in this business. Select an image to view or save a copy.</p>'+files.map((f,i)=>{
         const url=this.imageUrl('/api/images/'+f.id)
         return '<div class="row" style="margin-top:12px"><a target="_blank" rel="noopener" href="'+url+'"><img loading="lazy" style="width:74px;height:66px;object-fit:cover" alt="Image '+(i+1)+'" src="'+url+'"></a><small>'+Math.ceil(f.bytes/1024)+' KB</small>'+(records.includes(f.id)?'In use':this.viewer?'':button('Delete unused','cloud.removeImage('+i+')'))+'</div>'
       }).join(''))
@@ -474,4 +474,51 @@ cloud.teams=async function(){
       submit({action:act,business:id,name:members[index]?.name,role:panel.querySelector('[data-member="'+index+'"]')?.value})
     }
   }catch(e){alert(e.message)}
+}
+
+cloud.billing=async function(cycle='monthly'){
+  try{
+    const data=await this.request('/api/billing')
+    const {subscription:s,plan,used,limits,plans,prices}=data
+    const date=value=>value?new Date(value).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}):'—'
+    const money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'}).format(n/100)
+    const row='<div class="row wrap" style="gap:8px;padding:12px 0;border-bottom:1px solid #e4e6ef">'
+    const labels={text:'AI text / hour',images:'AI images / day',storage:'Storage · MB',businesses:'Businesses',seats:'Employee seats'}
+    const metrics=Object.keys(labels).map(k=>'<div style="padding:6px 0">'+labels[k]+' · <b>'+Number(used[k].toFixed(2))+' / '+limits[k]+'</b><progress style="display:block;width:100%;accent-color:#6146db" max="'+(limits[k]||1)+'" value="'+used[k]+'"></progress></div>').join('')
+    const offers=Object.entries(plans).map(([name,p])=>{
+      const amount=prices[name+cycle]
+      return row+'<div><b>'+name+'</b> · '+(name==='Free'?'₹0':amount?money(amount)+' '+cycle:'Contact administrator')+
+        '<p>'+p.businesses+' businesses · '+p.seats+' seats · '+p.storage+' MB<br>'+p.text+' AI text/hour · '+p.images+' images/day</p></div>'+
+        (name===plan?'<span class="pill">Current</span>':amount&&!s?.managed&&plan==='Free'?'<button class="primary" data-plan="'+name+'">Subscribe</button>':'')+'</div>'
+    }).join('')
+    const payments=data.payments.map((p,i)=>row+'<div><b>'+money(p.amount)+' · '+E(p.plan)+'</b><br>'+date(p.paid)+' IST<br><small>'+E(p.payment)+' · '+E(p.invoice||'No invoice ID')+'</small></div>'+(p.invoice?'<button data-invoice="'+i+'">View invoice</button>':'')+'</div>').join('')
+    show('Billing and usage','<div id="billingPanel"><p>Personal account · '+E(this.name)+' · '+(data.mode==='manual'?'Online checkout unavailable':E(data.mode)+' mode')+'</p>'+
+      '<h3>'+plan+' plan</h3>'+(s?'<p>'+E(s.plan)+' · '+E(s.cycle)+' · '+E(s.status)+(s.stopping?' · renewal stopped':'')+'<br>Term ends · '+date(s.expires)+' IST'+(s.renews?'<br>Next charge · '+date(s.renews)+' IST':'')+'</p>':'')+
+      (s?.checkout?'<a target="_blank" rel="noopener" href="'+E(s.checkout)+'">Resume checkout</a> ':'')+
+      (s?.managed&&!s.stopping?'<button data-cancel>Cancel subscription</button>':'')+
+      metrics+'<p>Seats include pending invites per business. Account restrictions may lower AI limits.</p><hr>'+
+      '<label>Billing cycle<select id="cycle"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>'+offers+
+      '<h3>Invoices and payments</h3>'+(payments||'<p>No payments recorded.</p>')+
+      '<h3>Subscription history</h3>'+data.history.map(h=>'<p>'+date(h.created)+' · '+E(h.plan)+' · '+E(h.cycle)+' · '+E(h.status)+'</p>').join('')+
+      '<p role="alert"></p><button data-refresh>Refresh billing</button></div>')
+    const panel=document.getElementById('billingPanel')
+    const select=panel.querySelector('select')
+    select.value=cycle
+    select.onchange=()=>this.billing(select.value)
+    panel.onclick=async e=>{
+      const btn=e.target.closest('button')
+      if(!btn)return
+      if(btn.hasAttribute('data-refresh'))return this.billing(cycle)
+      const {plan:name,invoice}=btn.dataset
+      if(name&&!confirm('Continue to Razorpay for '+money(prices[name+cycle])+' '+cycle+' recurring for up to 10 years unless cancelled?'))return
+      if(btn.hasAttribute('data-cancel')&&!confirm('Stop renewal or cancel the pending checkout? Paid access continues through its term.'))return
+      btn.disabled=true
+      try{
+        const payload=name?{action:'subscribe',plan:name,cycle,amount:prices[name+cycle]}:invoice!==undefined?{action:'invoice',payment:data.payments[invoice].payment}:{action:'cancel'}
+        const result=await this.request('/api/billing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+        if(result.url)location.assign(result.url)
+        else await this.billing(cycle)
+      }catch(err){panel.querySelector('[role=alert]').textContent=err.message;btn.disabled=false}
+    }
+  }catch(err){alert(err.message)}
 }

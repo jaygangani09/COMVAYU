@@ -1,5 +1,5 @@
 'use strict'
-module.exports=async function teams({sql,one,token,check,body,locked,root}){
+module.exports=async function teams({billing,sql,one,token,check,body,locked,root}){
   await sql(`
     CREATE TABLE IF NOT EXISTS cv_businesses(
       id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -47,6 +47,7 @@ module.exports=async function teams({sql,one,token,check,body,locked,root}){
     return locked(target.id,async(_,q)=>{
       const log=event=>q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',target.id,event)
       if(create){
+        await billing.capacity(actor.id,'businesses',q)
         check(typeof name==='string'&&/^[\p{L}\p{N}][\p{L}\p{N} .&_-]{0,59}$/u.test(name.trim())&&name.trim().toLowerCase()!=='my business',400,'Choose a unique business name of 1–60 letters, numbers, spaces or . & _ -')
         const row=(await q('INSERT INTO cv_businesses(owner,name,revision) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id',actor.id,name.trim(),token())).rows[0]
         check(row,409,'You already have a business with this name.')
@@ -63,6 +64,7 @@ module.exports=async function teams({sql,one,token,check,body,locked,root}){
       }
       check(b.role==='Owner',403,'Only the owner can manage the team.')
       check(['invite','role','remove'].includes(action)&&typeof name==='string'&&(action==='remove'||['Editor','Viewer'].includes(role)),400,'Check the username and role.')
+      if(action==='invite')await billing.capacity(actor.id,'seats',q)
       const employee=(await q('SELECT id,name,access_policy FROM cv_users WHERE name=$1',name.trim().toLowerCase())).rows[0]
       check(employee&&employee.id!==actor.id&&(action==='remove'||eligible(employee)),400,'Choose another active seller username.')
       const args=[business,employee.id]

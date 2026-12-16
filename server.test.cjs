@@ -20,7 +20,19 @@ async function call(path,status,cookie='',method='GET',payload,extra={}){
  return response
 }
 test('private cloud storage survives restart and separates accounts',async t=>{
- await start()
+ const realFetch=global.fetch
+ Object.assign(process.env,{RAZORPAY_KEY_ID:'rzp_test_mock',RAZORPAY_KEY_SECRET:'mock',RAZORPAY_MODE:'test',RAZORPAY_WEBHOOK_SECRET:'mock-hook',RAZORPAY_PLAN_PRO_YEARLY:'plan_mock'})
+ global.fetch=async(url,options)=>{
+   if(url.endsWith('/plans/plan_mock'))return Response.json({id:'plan_mock',period:'yearly',interval:1,item:{amount:50000,currency:'INR'}})
+   if(url.endsWith('/subscriptions')){
+     assert.equal(JSON.parse(options.body).total_count,10)
+     return Response.json({id:'sub_mock',short_url:'https://rzp.io/test',plan_id:'plan_mock'})
+   }
+   if(url.endsWith('/subscriptions/sub_mock/cancel'))return Response.json({id:'sub_mock',status:'active'})
+   if(url.endsWith('/invoices/inv_mock'))return Response.json({id:'inv_mock',short_url:'https://rzp.io/invoice'})
+   throw Error('Unexpected provider endpoint')
+ }
+ try{await start()}finally{global.fetch=realFetch}
  t.after(async()=>{if(server.listening)await stop();fs.rmSync(dir,{recursive:true})})
  await call('/health',200)
  const login={name:'a'+Date.now(),password:'test-password-long',invite:'invite'}
@@ -73,6 +85,8 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  const employee=(await (await call('/api/workspace',200,b)).json()).name
  const home=(await (await call('/api/businesses',200,a)).json()).businesses[0]
  const {id:business}=await team(a,{action:'create',name:'Studio 2'})
+ await team(a,{action:'create',name:'Too many'},409)
+ await call('/api/billing',409,a,'POST',{action:'grant',plan:'Pro',cycle:'monthly'})
  const scope={'X-Business':business}
  const work=(cookie,status=200)=>call('/api/workspace',status,cookie,'GET',undefined,scope).then(r=>r.json())
  const newSpace=await work(a)
@@ -102,6 +116,30 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await team(a,{...invite,business:home.id})
  await team(b,{action:'accept',business:home.id})
  assert.deepEqual((await (await call('/api/workspace',200,b,'GET',undefined,{'X-Business':home.id})).json()).data,data)
+ const subscribe={action:'subscribe',cycle:'yearly',plan:'Pro',amount:50000}
+ const bill=async()=> (await call('/api/billing',200,a)).json()
+ await call('/api/billing',409,a,'POST',{...subscribe,amount:1})
+ await call('/api/billing',200,a,'POST',subscribe)
+ await call('/api/billing',409,a,'POST',subscribe)
+ assert.equal((await bill()).plan,'Free')
+ const stamp=Math.floor(Date.now()/1000)
+ const charge={event:'subscription.charged',created_at:stamp,payload:{
+   subscription:{entity:{id:'sub_mock',plan_id:'plan_mock',status:'active',current_end:stamp+86400,charge_at:stamp+86400}},
+   payment:{entity:{id:'pay_mock',created_at:stamp,amount:50000,currency:'INR',status:'captured',invoice_id:'inv_mock'}}}}
+ const hook=async(status,secret='mock-hook')=>call('/api/razorpay/webhook',status,'','POST',charge,{'X-Razorpay-Signature':require('node:crypto').createHmac('sha256',secret).update(JSON.stringify(charge)).digest('hex')})
+ await hook(403,'bad')
+ charge.payload.payment.entity.amount=2
+ await hook(400)
+ charge.payload.payment.entity.amount=50000
+ await hook(200)
+ await hook(200)
+ assert.equal((await bill()).plan,'Pro')
+ assert.equal((await bill()).payments.length,1)
+ const invoice={action:'invoice',payment:'pay_mock'}
+ await call('/api/billing',404,b,'POST',invoice)
+ await call('/api/billing',200,a,'POST',invoice)
+ await call('/api/billing',200,a,'POST',{action:'cancel'})
+ assert.ok((await bill()).subscription.stopping)
  await call('/api/logout',200,a,'POST')
  await call('/api/workspace',401,a)
  await stop()
@@ -180,6 +218,7 @@ test('private cloud storage survives restart and separates accounts',async t=>{
    await backup.restore(destination,target,adapter,prefix)
    const recovered=(await destination.query('SELECT workspace FROM cv_users WHERE name=$1',[login.name])).rows[0]
    assert.deepEqual(recovered.workspace,synced.data)
+   assert.equal((await destination.query("SELECT count(*) AS n FROM cv_payments WHERE payment='pay_mock'")).rows[0].n,'1')
    assert.deepEqual((await destination.query('SELECT workspace FROM cv_businesses WHERE id=$1',[business])).rows[0].workspace,teamData)
    assert.equal((await destination.query('SELECT role FROM cv_members WHERE business=$1 AND accepted',[home.id])).rows[0].role,'Viewer')
    assert.deepEqual(fs.readFileSync(target+'/'+upload.url.split('/').pop()),png)

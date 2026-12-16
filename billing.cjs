@@ -1,0 +1,178 @@
+'use strict'
+const {createHmac,timingSafeEqual}=require('node:crypto')
+const plans={
+  Free:{text:30,images:5,storage:50,businesses:2,seats:2},
+  Basic:{text:60,images:10,storage:100,businesses:4,seats:5},
+  Pro:{text:150,images:25,storage:200,businesses:10,seats:15},
+  Enterprise:{text:300,images:50,storage:400,businesses:30,seats:50}
+}
+const cycles=['monthly','yearly']
+const closed=['cancelled','expired','completed','replaced']
+const hosted=url=>typeof url==='string'&&/^https:\/\/(?:rzp\.io|rzp\.co|(?:[a-z0-9-]+\.)?razorpay\.com)\/[a-zA-Z0-9_/?&=.-]+$/.test(url)
+function nextPeriod(start,cycle){
+  const d=new Date(start),day=d.getUTCDate()
+  d.setUTCDate(1)
+  d.setUTCMonth(d.getUTCMonth()+(cycle==='monthly'?1:12))
+  const end=new Date(d)
+  end.setUTCMonth(end.getUTCMonth()+1,0)
+  d.setUTCDate(Math.min(day,end.getUTCDate()))
+  return d
+}
+module.exports=async function billing({sql,one,redis,locked,check,body,env=process.env,transport=fetch}){
+  await sql(`
+    CREATE TABLE IF NOT EXISTS cv_subscriptions(
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, owner bigint NOT NULL REFERENCES cv_users(id),
+      plan text NOT NULL, cycle text NOT NULL, status text NOT NULL, provider text UNIQUE,
+      price integer, remote_plan text, checkout text, expires timestamptz, renews timestamptz,
+      created timestamptz DEFAULT now(), last_event bigint DEFAULT 0, stopping boolean DEFAULT false);
+    CREATE INDEX IF NOT EXISTS cv_sub_owner ON cv_subscriptions(owner,id DESC);
+    CREATE TABLE IF NOT EXISTS cv_payments(
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, subscription bigint NOT NULL REFERENCES cv_subscriptions(id),
+      payment text UNIQUE NOT NULL, invoice text, amount integer NOT NULL, paid timestamptz NOT NULL);
+  `)
+  const key=env.RAZORPAY_KEY_ID,secret=env.RAZORPAY_KEY_SECRET,hook=env.RAZORPAY_WEBHOOK_SECRET
+  const ready=!!(key&&secret&&hook&&['test','live'].includes(env.RAZORPAY_MODE)&&key.startsWith('rzp_'+env.RAZORPAY_MODE+'_'))
+  const planId=(plan,cycle)=>env['RAZORPAY_PLAN_'+plan.toUpperCase()+'_'+cycle.toUpperCase()]
+  async function api(path,data){
+    check(ready,503,'Checkout is not configured.')
+    let response
+    try{
+      response=await transport('https://api.razorpay.com/v1/'+path,{method:data?'POST':'GET',signal:AbortSignal.timeout(8000),
+        headers:{Authorization:'Basic '+Buffer.from(key+':'+secret).toString('base64'),'Content-Type':'application/json'},body:JSON.stringify(data)})
+      if(response.ok)return await response.json()
+    }catch{}
+    check(false,502,'Razorpay did not confirm the request. Check the subscription before retrying.')
+  }
+  const cache=new Map()
+  async function price(plan,cycle,refresh=false){
+    const id=planId(plan,cycle)
+    if(!ready||!/^plan_[a-zA-Z0-9]+$/.test(id||''))return null
+    if(!refresh&&cache.get(id)?.until>Date.now())return cache.get(id).amount
+    const p=await api('plans/'+id)
+    check(p.id===id&&p.period===cycle&&p.interval===1&&p.item?.currency==='INR'&&Number.isSafeInteger(p.item.amount)&&p.item.amount>0,502,'Check the Razorpay plan settings.')
+    cache.set(id,{amount:p.item.amount,until:Date.now()+300000})
+    return p.item.amount
+  }
+  async function latest(owner,q=sql){
+    return (await q('SELECT * FROM cv_subscriptions WHERE owner=$1 ORDER BY id DESC LIMIT 1',owner)).rows[0]
+  }
+  function effective(sub){
+    return sub?.expires>new Date()?sub.plan:'Free'
+  }
+  const ongoing=sub=>sub?.provider&&!closed.includes(sub.status)
+  async function limits(owner,q=sql){
+    return plans[effective(await latest(owner,q))]
+  }
+  async function capacity(owner,kind,q){
+    const cap=await limits(owner,q)
+    const used=(await q(kind==='businesses'?
+      'SELECT 1+count(*) AS n FROM cv_businesses WHERE owner=$1 AND NOT original':
+      'SELECT count(*) AS n FROM cv_members m JOIN cv_businesses b ON b.id=m.business WHERE b.owner=$1',owner)).rows[0].n
+    check(Number(used)<cap[kind],409,'Plan limit reached for '+kind+'. Review Billing and usage.')
+  }
+  function aiLimits(cap,policy={}){
+    return {text:Math.min(cap.text,policy?.text??cap.text),images:Math.min(cap.images,policy?.images??cap.images)}
+  }
+  async function summary(owner,admin=false){
+    const sub=await latest(owner)
+    const plan=effective(sub)
+    const usage=await one(`SELECT access_policy,
+      (SELECT coalesce(sum(bytes),0) FROM cv_images WHERE owner=$1) AS bytes,
+      (SELECT 1+count(*) FROM cv_businesses WHERE owner=$1 AND NOT original) AS businesses,
+      (SELECT count(*) FROM cv_members m JOIN cv_businesses b ON b.id=m.business WHERE b.owner=$1) AS seats
+      FROM cv_users WHERE id=$1`,owner)
+    check(usage,404,'Account unavailable.')
+    const [text,images]=await redis.mGet(['cv:ai:'+owner+':text','cv:ai:'+owner+':images'])
+    const payments=(await sql(`SELECT p.payment,p.invoice,p.amount,p.paid,s.plan,s.cycle FROM cv_payments p
+      JOIN cv_subscriptions s ON p.subscription=s.id WHERE s.owner=$1 ORDER BY paid DESC`,owner)).rows
+    const history=(await sql('SELECT plan,cycle,created,status,expires FROM cv_subscriptions WHERE owner=$1 ORDER BY id DESC LIMIT 20',owner)).rows
+    const prices={}
+    if(!admin&&ready)await Promise.all(Object.keys(plans).slice(1).flatMap(p=>cycles.map(async c=>{
+      prices[p+c]=await price(p,c).catch(()=>null)
+    })))
+    return {plan,plans,prices,history,payments,mode:ready?env.RAZORPAY_MODE:'manual',
+      limits:{...plans[plan],...aiLimits(plans[plan],usage.access_policy)},
+      used:{text:Number(text),images:Number(images),businesses:Number(usage.businesses),seats:Number(usage.seats),storage:Number(usage.bytes)/1048576},
+      subscription:sub&&{plan:sub.plan,cycle:sub.cycle,status:!sub.provider&&sub.plan!=='Free'&&plan==='Free'?'expired':sub.status,
+        expires:sub.expires,renews:sub.stopping?null:sub.renews,stopping:sub.stopping,managed:!!ongoing(sub),
+        checkout:!admin&&ready&&sub.status==='created'&&hosted(sub.checkout)?sub.checkout:null}}
+  }
+  async function manage(owner,input,admin){
+    const {action,plan,cycle}=input
+    if(action==='summary')return summary(owner,!!admin)
+    if(action==='invoice'){
+      const row=await one('SELECT p.invoice FROM cv_payments p JOIN cv_subscriptions s ON s.id=p.subscription WHERE s.owner=$1 AND p.payment=$2',owner,String(input.payment))
+      check(/^inv_[a-zA-Z0-9]+$/.test(row?.invoice||''),404,'Invoice unavailable.')
+      const invoice=await api('invoices/'+row.invoice)
+      check(invoice.id===row.invoice&&hosted(invoice.short_url),404,'Invoice link unavailable.')
+      return {url:invoice.short_url}
+    }
+    return locked(owner,async(current,q)=>{
+      check(current,404,'Account unavailable.')
+      const sub=await latest(owner,q)
+      const log=async event=>{
+        await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',owner,event)
+        if(admin)await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',admin,'Account '+owner+' · '+event)
+      }
+      if(action==='cancel'){
+        check(ongoing(sub)&&!sub.stopping,409,'No recurring subscription to cancel.')
+        const defer=sub.status==='active'
+        const result=await api('subscriptions/'+sub.provider+'/cancel',{cancel_at_cycle_end:defer})
+        check(result.id===sub.provider,502,'Cancellation not confirmed.')
+        await q('UPDATE cv_subscriptions SET stopping=true,renews=NULL,status=$2,checkout=NULL WHERE id=$1',sub.id,result.status)
+        await log('Subscription cancellation requested · '+sub.plan)
+        return {ok:true}
+      }
+      check(!ongoing(sub),409,'End the Razorpay subscription before changing plans.')
+      check(Object.hasOwn(plans,plan)&&cycles.includes(cycle),400,'Choose a valid plan and cycle.')
+      if(admin){
+        check(action==='grant'||action==='renew',400,'Choose a subscription action.')
+        const renew=action==='renew'
+        check(!renew||(sub?.plan===plan&&sub?.cycle===cycle&&!sub.provider&&plan!=='Free'),409,'Select the current manual plan and cycle to extend.')
+        const end=plan==='Free'?null:nextPeriod(renew&&sub.expires>new Date()?sub.expires:new Date(),cycle)
+        if(sub&&!sub.provider)await q("UPDATE cv_subscriptions SET status='replaced' WHERE id=$1",sub.id)
+        await q("INSERT INTO cv_subscriptions(owner,plan,cycle,status,expires) VALUES($1,$2,$3,'manual',$4)",owner,plan,cycle,end)
+        await log('Manual subscription · '+action+' · '+plan+' · '+cycle)
+        return {ok:true}
+      }
+      check(action==='subscribe'&&plan!=='Free'&&effective(sub)==='Free',409,'Wait until the current term ends before subscribing.')
+      const amount=await price(plan,cycle,true)
+      check(amount&&amount===input.amount,409,'Checkout unavailable or price changed. Refresh billing.')
+      const remote=planId(plan,cycle)
+      const s=await api('subscriptions',{plan_id:remote,total_count:cycle==='monthly'?120:10,quantity:1,customer_notify:true,expire_by:Math.floor(Date.now()/1000)+86400})
+      check(/^sub_[a-zA-Z0-9]+$/.test(s.id)&&s.plan_id===remote&&hosted(s.short_url),502,'Invalid checkout response.')
+      await q("INSERT INTO cv_subscriptions(owner,plan,cycle,status,provider,price,remote_plan,checkout) VALUES($1,$2,$3,'created',$4,$5,$6,$7)",owner,plan,cycle,s.id,amount,remote,s.short_url)
+      await log('Checkout created · '+plan+' · '+cycle)
+      return {url:s.short_url}
+    })
+  }
+
+  async function webhook(req){
+    check(ready,503,'Billing unavailable.')
+    const raw=await body(req,262144,true)
+    const sig=req.headers['x-razorpay-signature']||''
+    check(/^[a-f0-9]{64}$/.test(sig)&&timingSafeEqual(Buffer.from(sig,'hex'),createHmac('sha256',hook).update(raw).digest()),403,'Invalid webhook signature.')
+    const e=JSON.parse(raw)
+    const s=e.payload?.subscription?.entity,p=e.payload?.payment?.entity
+    if(!s||!String(e.event).startsWith('subscription.'))return {ok:true}
+    const row=await one('SELECT owner FROM cv_subscriptions WHERE provider=$1',s.id)
+    if(!row)return {ok:true}
+    await locked(row.owner,async(_,q)=>{
+      const sub=(await q('SELECT * FROM cv_subscriptions WHERE provider=$1',s.id)).rows[0]
+      check(s.plan_id===sub.remote_plan&&Number.isSafeInteger(e.created_at),400,'Mismatched subscription.')
+      if(e.event==='subscription.charged'){
+        check(p?.status==='captured'&&p.currency==='INR'&&p.amount===sub.price&&p.id&&Number.isSafeInteger(s.current_end)&&Number.isSafeInteger(p.created_at),400,'Unverified charge.')
+        const added=await q('INSERT INTO cv_payments(subscription,payment,invoice,amount,paid) VALUES($1,$2,$3,$4,to_timestamp($5)) ON CONFLICT DO NOTHING',sub.id,p.id,p.invoice_id,p.amount,p.created_at)
+        if(added.rowCount){
+          await q('UPDATE cv_subscriptions SET expires=greatest(expires,to_timestamp($2)),checkout=NULL WHERE id=$1',sub.id,s.current_end)
+          await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',row.owner,'Payment captured · '+sub.plan+' · '+sub.cycle)
+        }
+      }
+      if(!closed.includes(sub.status)&&e.created_at>=Number(sub.last_event)){
+        await q('UPDATE cv_subscriptions SET status=$2,last_event=$3,renews=to_timestamp($4) WHERE id=$1',sub.id,s.status,e.created_at,closed.includes(s.status)?null:s.charge_at||null)
+      }
+    })
+    return {ok:true}
+  }
+  return {limits,aiLimits,capacity,summary,manage,webhook}
+}

@@ -35,7 +35,7 @@ function listing(){
   if(!users.length)return '<p>No matching users.</p>'
   return table(['Account','Role','Status','Actions','Assigned to','Created by','Last login · IST','AI · 30 days','Storage'],users.map(u=>{
     const action=(key,label)=>'<button data-user="'+u.id+'" data-action="'+key+'">'+label+'</button>'
-    const buttons=u.role==='Super Admin'?'Protected':action('monitor','Monitor')+(u.archived?action('restore','Restore'):
+    const buttons=u.role==='Super Admin'?'Protected':action('monitor','Monitor')+(u.role==='Seller'&&!u.archived&&!u.pending?action('billing','Billing'):'')+(u.archived?action('restore','Restore'):
       (u.pending?(u.role==='Admin'?action('setPassword','Set password'):'')+action('reissue','New code'):'<button data-edit="'+u.id+'">Manage</button>'+action(u.suspended?'activate':'deactivate',u.suspended?'Activate':'Deactivate'))+action('remove','Remove'))
     return '<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+badge(statusOf(u),!u.suspended)+'</td><td class="actions">'+buttons+'</td><td>'+(u.role==='Seller'?escapeText(managers.get(u.manager)||'Unassigned'):'—')+'</td><td>'+escapeText(creators.get(u.createdBy)||'—')+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+mb(u.bytes)+'</td></tr>'
   }).join(''))
@@ -195,9 +195,33 @@ el('invite').onclick=()=>dialog('Invite user','<label>New username<input name="n
   pop.innerHTML='<h2>Invitation ready</h2><p>Use this code at the seller sign-up page with username <b>'+escapeText(f.get('name'))+'</b>.</p><label>Invitation code<input readonly value="'+escapeText(data.code)+'"></label><button id="done">Done</button>'
   el('done').onclick=()=>pop.close()
 })
+async function showBilling(u){
+  const target=u.id
+  const data=await api('api/billing',{target,action:'summary'})
+  const s=data.subscription
+  const options=(items,value)=>items.map(x=>'<option '+(x===value?'selected':'')+'>'+x+'</option>').join('')
+  const details='<p>Current plan · '+data.plan+'</p>'+(s?'<p>'+escapeText(s.status)+' · '+s.cycle+' · ends '+when(s.expires)+'<br>Next charge · '+when(s.renews)+'</p>':'')+
+    Object.keys(data.used).map(k=>line(k,Number(data.used[k].toFixed(2))+' / '+data.limits[k])).join('')+
+    '<h3>Payments</h3>'+ (data.payments.map(p=>'<p>'+when(p.paid)+' · ₹'+(p.amount/100).toFixed(2)+' · '+escapeText(p.invoice||p.payment)+'</p>').join('')||'<p>No payments recorded.</p>')+
+    '<h3>Recent terms</h3>'+data.history.map(h=>'<p>'+when(h.created)+' · '+h.plan+' · '+h.cycle+' · '+escapeText(h.status)+'</p>').join('')
+  if(s?.managed&&s.stopping){
+    el('popup').innerHTML=details+'<p>Cancellation pending</p><button id="done">Close</button>'
+    el('done').onclick=()=>el('popup').close()
+    return el('popup').showModal()
+  }
+  dialog('Billing · '+u.name,details+(s?.managed?'<p>Managed by Razorpay. Cancellation stops renewal.</p>':
+    '<label>Subscription plan<select name="plan">'+options(Object.keys(data.plans),data.plan)+'</select></label><label>Cycle<select name="cycle">'+options(['monthly','yearly'],s?.cycle)+'</select></label>'+
+    '<label><input type="checkbox" name="renew"> Extend current manual term</label><p>Manual grants replace the current term immediately without a charge. Free removes paid access.</p>'),
+    s?.managed?'Stop renewal':'Apply subscription',async(f,pop)=>{
+      if(!confirm('Confirm subscription change for '+u.name+'?')){pop.querySelector('.primary').disabled=false;return}
+      await api('api/billing',{target,action:s?.managed?'cancel':f.has('renew')?'renew':'grant',plan:f.get('plan'),cycle:f.get('cycle')})
+      pop.close()
+    })
+}
 el('popup').onclose=()=>el('popup').replaceChildren()
 el('content').onclick=e=>{
   const {user,action}=e.target.dataset
+  if(action==='billing')return showBilling(state.users.find(x=>x.id===user)).catch(error)
   if(action)return accountAction(state.users.find(x=>x.id===user),action).catch(error)
   const u=state.users.find(x=>x.id===e.target.dataset.edit)
   if(!u||!admin)return

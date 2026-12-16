@@ -245,8 +245,9 @@ async function createApp(folder,invite,secure=true){
   let busy=0
   const backupHealth={state:process.env.CV_BACKUP_BUCKET?'Checking':'Not configured',verified:null}
 
-  const administration=await require('./admin.cjs')({sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
-  const teams=await require('./teams.cjs')({sql,one,token,check,body,locked,root:administration.root})
+  const billing=await require('./billing.cjs')({sql,one,redis,locked,check,body})
+  const administration=await require('./admin.cjs')({billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
+  const teams=await require('./teams.cjs')({billing,sql,one,token,check,body,locked,root:administration.root})
   const server=http.createServer(async(req,res)=>{
     if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000')
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()')
@@ -278,6 +279,7 @@ async function createApp(folder,invite,secure=true){
         try{await stage('Meesho',batch)}catch(e){await redis.del(statusKey+':seen:'+sig);throw e}
         return send({ok:true})
       }
+      if(route==='POST /api/razorpay/webhook')return send(await billing.webhook(req))
       if(req.method!=='GET'){
         check(req.headers['x-comvayu']==='1' && (!req.headers.origin || req.headers.origin===(secure?'https://':'http://')+req.headers.host),403,'Request blocked')
       }
@@ -366,6 +368,8 @@ async function createApp(folder,invite,secure=true){
         return send({ok:true})
       }
 
+      if(route==='GET /api/billing')return send(await billing.summary(user.id))
+      if(route==='POST /api/billing')return send(await billing.manage(user.id,await body(req,2048)||{}))
       if(route==='GET /api/businesses'||route==='POST /api/businesses')return send(await teams.manage(user,req))
       const actor=user
       const image=req.url.match(/^\/api\/images\/([a-f0-9]{64})(?:\?business=([1-9]\d{0,17}))?$/)
@@ -390,6 +394,7 @@ async function createApp(folder,invite,secure=true){
       if(route==='POST /api/ai'){
         check(req.headers['if-match']===user.revision,409,'Reload the current account before generating.')
         const payload=await body(req,1600000)
+        user.access_policy=billing.aiLimits(await billing.limits(user.id),user.access_policy)
         const result=await ai.assist(redis,user,payload,check)
         await audit(user.id,'AI request completed · '+(payload.task==='image'?'image':payload.photo?'analysis':'text'))
         return send(result)
@@ -434,7 +439,8 @@ async function createApp(folder,invite,secure=true){
         await write(async(current,query)=>{
           check(current.revision===user.revision,409,'Reload before uploading.')
           const usage=await query('SELECT COALESCE(sum(bytes),0) AS used FROM cv_images WHERE owner=$1',user.id)
-          check(Number(usage.rows[0].used)+bytes.length<=50*MB,413,'Image quota reached (50 MB).')
+          const cap=await billing.limits(user.id,query)
+          check(Number(usage.rows[0].used)+bytes.length<=cap.storage*MB,413,'Image quota reached ('+cap.storage+' MB).')
           await query('INSERT INTO cv_images(id,owner,mime,bytes,business) VALUES($1,$2,$3,$4,$5)',id,user.id,mime,bytes.length,extra)
           await fs.promises.writeFile(path.join(folder,id),bytes,{flag:'wx',mode:0o600})
         })

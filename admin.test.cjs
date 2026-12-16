@@ -49,6 +49,18 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await call('/super-admin/login',403,'',seller)
   await call('/super-admin/api/overview',401,sc)
   const target=(await get()).users.find(u=>u.name===seller.name).id
+  const billingPath='/super-admin/api/billing'
+  const grant={target,plan:'Pro',cycle:'monthly',action:'grant'}
+  await call(billingPath,401,sc,grant)
+  await call(billingPath,200,admin,grant)
+  const billingState=async()=> (await call('/api/billing',200,sc)).json()
+  const initial=await billingState()
+  assert.equal(initial.plan,'Pro')
+  assert.equal(initial.limits.storage,200)
+  await call(billingPath,200,admin,{...grant,action:'renew'})
+  assert.ok((await billingState()).subscription.expires>initial.subscription.expires)
+  await call(billingPath,200,admin,{...grant,plan:'Free'})
+  assert.equal((await billingState()).plan,'Free')
   const policy={target,role:'Auditor',suspended:false,plan:'Trial',text:0,images:0}
   await call('/super-admin/api/account',403,admin,{...policy,target:state.me.id})
   await call('/super-admin/api/account',200,admin,policy)
@@ -117,6 +129,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
   const staff=cookie(await call('/admin/login',200,'',operator))
   await call('/super-admin/api/overview',401,staff)
   await call('/admin/api/overview',401,admin)
+  await call('/admin/api/billing',403,staff,grant)
   await call('/admin/api/account',403,staff,policy)
   await call('/admin/api/status',403,staff,{target,suspended:true})
   const assigned={...policy,role:'Seller',manager:staffId}

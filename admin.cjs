@@ -1,5 +1,5 @@
 const {timingSafeEqual}=require('node:crypto')
-module.exports=async function administration({sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder}){
+module.exports=async function administration({billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder}){
   await sql('ALTER TABLE cv_users ADD COLUMN IF NOT EXISTS access_policy jsonb')
   const reserved=(process.env.COMVAYU_ADMIN_USER||'').trim().toLowerCase()
   // This internal name cannot pass seller registration or seller login validation.
@@ -310,6 +310,12 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     check(id===root,403,'Super Admin access required.')
     check(req.method==='POST',404,'Not found')
     const data=await body(req,4096)
+    if(endpoint==='POST /admin/api/billing'){
+      check(typeof data?.target==='string'&&/^[1-9]\d{0,17}$/.test(data.target)&&data.target!==root,403,'Choose a seller.')
+      const account=await one('SELECT id,name,access_policy FROM cv_users WHERE id=$1',data.target)
+      check(account&&profile(account).role==='Seller'&&!profile(account).archived,403,'Choose a seller.')
+      return send(await billing.manage(data.target,data,id))
+    }
     if(endpoint==='POST /admin/api/manage')return send(await manage(data,id))
     if(endpoint==='POST /admin/api/invite'){
       const name=String(data?.name||'').trim().toLowerCase()
