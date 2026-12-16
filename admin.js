@@ -29,14 +29,15 @@ const statusOf=u=>u.archived?'Removed':u.pending?'Pending':u.suspended?'Suspende
 const visibleUsers=()=>state.users.filter(u=>(!roleFilter||u.role===roleFilter)&&
   (statusFilter?statusOf(u)===statusFilter:!u.archived)&&u.name.includes(search.toLowerCase().trim()))
 function listing(){
+  const creators=new Map(state.users.map(x=>[x.id,x.name]))
   const managers=new Map(state.users.filter(u=>['Admin','Auditor'].includes(u.role)).map(u=>[u.id,u.name]))
   const users=visibleUsers()
   if(!users.length)return '<p>No matching users.</p>'
-  return table(['Account','Role','Status','Actions','Assigned to','Last login · IST','AI · 30 days','Storage'],users.map(u=>{
+  return table(['Account','Role','Status','Actions','Assigned to','Created by','Last login · IST','AI · 30 days','Storage'],users.map(u=>{
     const action=(key,label)=>'<button data-user="'+u.id+'" data-action="'+key+'">'+label+'</button>'
     const buttons=u.role==='Super Admin'?'Protected':action('monitor','Monitor')+(u.archived?action('restore','Restore'):
       (u.pending?(u.role==='Admin'?action('setPassword','Set password'):'')+action('reissue','New code'):'<button data-edit="'+u.id+'">Manage</button>'+action(u.suspended?'activate':'deactivate',u.suspended?'Activate':'Deactivate'))+action('remove','Remove'))
-    return '<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+badge(statusOf(u),!u.suspended)+'</td><td class="actions">'+buttons+'</td><td>'+(u.role==='Seller'?escapeText(managers.get(u.manager)||'Unassigned'):'—')+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+mb(u.bytes)+'</td></tr>'
+    return '<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+badge(statusOf(u),!u.suspended)+'</td><td class="actions">'+buttons+'</td><td>'+(u.role==='Seller'?escapeText(managers.get(u.manager)||'Unassigned'):'—')+'</td><td>'+escapeText(creators.get(u.createdBy)||'—')+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+mb(u.bytes)+'</td></tr>'
   }).join(''))
 }
 function setupDetails(result,pop){
@@ -89,7 +90,7 @@ async function accountAction(u,action){
     const result=await api('api/manage',{action,target:u.id})
     const assigned=state.users.filter(x=>x.manager===u.id).map(x=>x.name)
     pop.innerHTML='<div class="row"><h2>'+escapeText(u.name)+'</h2><button id="done">Close</button></div>'+
-      line(u.role,badge(statusOf(u),!u.suspended))+line('Last login · IST',when(u.lastLogin))+line('Last activity · IST',when(u.lastActivity))+
+      line(u.role,badge(statusOf(u),!u.suspended))+line('Created by',escapeText(state.users.find(x=>x.id===u.createdBy)?.name||'—'))+line('Last login · IST',when(u.lastLogin))+line('Last activity · IST',when(u.lastActivity))+
       (u.pending?line('Setup expires · IST',when(u.expires)):'')+
       line('AI completions · 30 days',u.generations)+line('Images generated · 30 days',u.generatedImages)+line('Image storage',mb(u.bytes))+
       line('Text per hour / images per day',u.text+' / '+u.images)+

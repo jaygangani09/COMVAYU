@@ -14,13 +14,15 @@ function showError(error){get('message').textContent=error.message}
 function render(){
   const search=get('search').value.trim().toLowerCase()
   const matches=accounts.filter(a=>a.name.includes(search)&&(!get('status').value||get('status').value===(a.suspended?'Suspended':'Enabled')))
-  get('rows').innerHTML=matches.map(a=>'<tr><td><b>'+escapeText(a.name)+'</b></td><td><span class="tag '+(a.suspended?'warn':'')+'">'+(a.suspended?'Suspended':'Enabled')+'</span></td><td>'+(a.lastLogin?new Date(a.lastLogin).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}):'—')+'</td><td>'+a.requests+'</td><td>'+(writable&&(!a.suspended||a.reversible)?'<button data-id="'+a.id+'">'+(a.suspended?'Reactivate':'Suspend')+'</button>':'—')+'</td></tr>').join('')||
+  get('rows').innerHTML=matches.map(a=>'<tr><td><b>'+escapeText(a.name)+'</b><small>'+(a.own?'Created by you':'Assigned to you')+'</small></td><td><span class="tag '+(a.suspended?'warn':'')+'">'+(a.suspended?'Suspended':'Enabled')+'</span></td><td>'+(a.lastLogin?new Date(a.lastLogin).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}):'—')+'</td><td>'+a.requests+'</td><td>'+(writable&&(!a.suspended||a.reversible)?'<button data-id="'+a.id+'">'+(a.suspended?'Activate':'Deactivate')+'</button>':'—')+'</td></tr>').join('')||
     '<tr><td colspan="5">'+(accounts.length?'No matching sellers.':'No sellers assigned yet.')+'</td></tr>'
 }
 async function refresh(){
+  get('notice').textContent=''
   get('message').textContent=''
   try{
     const data=await request('api/overview')
+    get('addSeller').hidden=!data.canCreate
     accounts=data.users;writable=data.writable
     get('identity').textContent=data.name
     const suspended=accounts.filter(a=>a.suspended).length
@@ -29,12 +31,41 @@ async function refresh(){
     render()
   }catch(e){showError(e)}
 }
+const popup=get('createSeller'),form=get('sellerForm')
+get('addSeller').onclick=()=>{
+  form.reset()
+  get('createError').textContent=''
+  popup.showModal()
+}
+get('cancel').onclick=()=>popup.close()
+popup.onclose=()=>form.reset()
+form.onsubmit=async e=>{
+  e.preventDefault()
+  const data=new FormData(form)
+  const password=data.get('password')
+  if(password!==data.get('repeat')){
+    get('createError').textContent='Passwords do not match.'
+    return
+  }
+  get('saveSeller').disabled=true
+  get('createError').textContent=''
+  try{
+    const result=await request('api/sellers',{name:data.get('name'),password})
+    popup.close()
+    get('search').value=''
+    get('status').value=''
+    await refresh()
+    get('notice').textContent='Seller '+result.name+' created and assigned to you. Sign-in is enabled.'
+  }catch(err){get('createError').textContent=err.message}
+  finally{get('saveSeller').disabled=false}
+}
+
 get('search').oninput=render
 get('status').onchange=render
 get('refresh').onclick=refresh
 get('rows').onclick=async e=>{
   const a=accounts.find(x=>x.id===e.target.dataset.id)
-  if(!a||!confirm((a.suspended?'Reactivate ':'Suspend ')+a.name+'? Existing sessions will end.'))return
+  if(!a||!confirm((a.suspended?'Activate ':'Deactivate ')+a.name+'? Existing sessions will end.'))return
   e.target.disabled=true
   try{await request('api/status',{target:a.id,suspended:!a.suspended});await refresh()}
   catch(err){showError(err);e.target.disabled=false}

@@ -52,7 +52,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
   }
   function profile(u){
     const p=u.access_policy||{}
-    return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.staff?'Admin':root&&p.auditor?'Auditor':'Seller',manager:p.manager||'',pending:!!p.pending,archived:!!p.archived,expires:p.setup?.until,suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
+    return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.staff?'Admin':root&&p.auditor?'Auditor':'Seller',manager:p.manager||'',createdBy:p.createdBy||'',pending:!!p.pending,archived:!!p.archived,expires:p.setup?.until,suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
   }
   const invitation=code=>'cv:signup:'+hash(code).toString('hex')
   async function authorizeSignup(name,code,invite){
@@ -83,7 +83,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     })
     return {panel:p.staff?'/admin':'/'}
   }
-  async function adminPassword(password){
+  async function accountPassword(password){
     check(typeof password==='string'&&password.length>=12&&password.length<=256&&password.trim(),400,'Use a password of 12–256 characters.')
     const salt=token()
     return {salt,digest:await secretDigest(password,salt)}
@@ -96,8 +96,8 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
       const direct=Object.hasOwn(data,'password')
       check(!direct||data.role==='Admin',400,'Direct password setup is for admins only.')
       const {code,setup}=direct?{}:setupCode()
-      const {salt,digest}=direct?await adminPassword(data.password):{salt:token(),digest:Buffer.from(token())}
-      const policy={staff:data.role==='Admin',pending:!direct,suspended:!direct,setup}
+      const {salt,digest}=direct?await accountPassword(data.password):{salt:token(),digest:Buffer.from(token())}
+      const policy={createdBy:id,staff:data.role==='Admin',pending:!direct,suspended:!direct,setup}
       const result=await one(`WITH created AS (
         INSERT INTO cv_users(name,salt,digest,revision,access_policy) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT DO NOTHING RETURNING id)
@@ -109,7 +109,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     }
     check(typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target)&&target!==root,403,'Protected account.')
     if(action==='setPassword'){
-      const {salt,digest}=await adminPassword(data.password)
+      const {salt,digest}=await accountPassword(data.password)
       const name=await locked(target,async(_,query)=>{
         const result=await query(`UPDATE cv_users SET salt=$1,digest=$2,session_version=session_version+1,
           access_policy=(access_policy-'pending'-'setup')||'{"suspended":false}'::jsonb
@@ -209,16 +209,37 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     if(!master){
       if(endpoint==='GET /admin/api/overview'){
         const users=await sql(`SELECT u.id,u.name,coalesce((u.access_policy->>'suspended')::boolean,false) AS suspended,
-          u.access_policy->>'pausedBy'=$1 AS reversible,
-          max(a.occurred) FILTER (WHERE a.event IN ('Signed in','Account created')) AS "lastLogin",
+          u.access_policy->>'pausedBy'=$1 AS reversible,coalesce(u.access_policy->>'createdBy'=$1,false) AS own,
+          max(a.occurred) FILTER (WHERE a.event='Signed in') AS "lastLogin",
           count(*) FILTER (WHERE a.event LIKE 'AI request completed%' AND a.occurred>=now()-interval '30 days')::int AS requests
           FROM cv_users u LEFT JOIN cv_audit a ON a.owner=u.id
           WHERE u.access_policy->>'manager'=$1 AND u.id<>$2 AND u.name<>$3
             AND NOT coalesce((u.access_policy->>'staff')::boolean,false)
             AND NOT coalesce((u.access_policy->>'auditor')::boolean,false)
           GROUP BY u.id ORDER BY u.name`,id,root,internal)
-        return send({name:me.name,writable:me.role==='Admin',users:users.rows})
+        const cfg=await settings()
+        return send({name:me.name,writable:me.role==='Admin',canCreate:me.role==='Admin'&&cfg.registration&&!cfg.maintenance,users:users.rows})
       }
+      if(endpoint==='POST /admin/api/sellers'){
+        check(me.role==='Admin',403,'Action unavailable.')
+        const config=await settings()
+        check(config.registration&&!config.maintenance,403,'Seller registration is paused.')
+        const input=await body(req,4096)
+        const name=String(input?.name||'').trim().toLowerCase()
+        check(/^[a-z0-9._-]{3,48}$/.test(name)&&name!==reserved&&Object.keys(input).every(k=>['name','password'].includes(k)),400,'Enter a valid seller username and password.')
+        const {salt,digest}=await accountPassword(input.password)
+        const seller=await locked(id,async(_,query)=>{
+          const current=(await query('SELECT id,access_policy FROM cv_users WHERE id=$1 AND session_version=$2',id,version)).rows[0]
+          check(current&&profile(current).role==='Admin'&&!profile(current).suspended,403,'Sign in again.')
+          const policy={manager:id,createdBy:id,staff:false,auditor:false,suspended:false}
+          const created=(await query('INSERT INTO cv_users(name,salt,digest,revision,access_policy) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id,name',name,salt,digest,token(),JSON.stringify(policy))).rows[0]
+          check(created,409,'Username unavailable. Choose a different seller ID.')
+          await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Created seller · '+name,created.id,'Seller created by admin · '+me.name)
+          return created
+        })
+        return send(seller)
+      }
+
       check(me.role==='Admin'&&endpoint==='POST /admin/api/status',403,'Action unavailable.')
       const {target,suspended}=await body(req,1024)||{}
       check(typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target)&&target!==root&&target!==id&&typeof suspended==='boolean',403,'Action unavailable.')
@@ -235,7 +256,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     if(endpoint==='GET /admin/api/overview'){
       const users=await sql(`SELECT u.id,u.name,u.access_policy,
         a.last_login,a.last_activity,a.generations,a.generated_images,coalesce(i.bytes,0) AS bytes
-        FROM cv_users u LEFT JOIN (SELECT owner,max(occurred) FILTER (WHERE event IN ('Signed in','Account created','Admin signed in')) AS last_login,
+        FROM cv_users u LEFT JOIN (SELECT owner,max(occurred) FILTER (WHERE event IN ('Signed in','Admin signed in')) AS last_login,
         max(occurred) AS last_activity,count(*) FILTER (WHERE event LIKE 'AI request completed%' AND occurred>=now()-interval '30 days')::int AS generations,
         count(*) FILTER (WHERE event='AI request completed · image' AND occurred>=now()-interval '30 days')::int AS generated_images
         FROM cv_audit GROUP BY owner) a ON a.owner=u.id
@@ -285,7 +306,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
         if(role==='Seller'){
           await query("UPDATE cv_users SET access_policy=access_policy-'manager'-'pausedBy' WHERE access_policy->>'manager'=$1",target)
         }
-        await query('UPDATE cv_users SET access_policy=$1,session_version=session_version+1 WHERE id=$2',JSON.stringify({manager,staff:role==='Admin',auditor:role==='Auditor',suspended,text,images,plan}),target)
+        await query('UPDATE cv_users SET access_policy=$1,session_version=session_version+1 WHERE id=$2',JSON.stringify({createdBy:before.access_policy?.createdBy,manager,staff:role==='Admin',auditor:role==='Auditor',suspended,text,images,plan}),target)
         await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Account '+target+' · '+role+' · '+(suspended?'suspended':'enabled')+' · '+plan+' · assigned '+(manager||'none')+' · limits '+text+'/'+images,target,'Administrator updated account access')
       })
       return send({ok:true})
