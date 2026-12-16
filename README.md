@@ -236,3 +236,44 @@ Open Analytics in the sidebar or Reports → Custom analytics. Choose Sales or A
 - Last 7, 30 and 90 days include today in India and roll forward when reopened. Custom dates are inclusive. Summary cards compare up to four selected metrics with the preceding period of equal length. Percentage changes on rate metrics are shown in percentage points.
 - Delivered order lines contribute sales. Distinct order counts use marketplace and order ID. An order can occur in multiple groups. Totals are calculated from source records. Return counts include RTO. Closed lines with unknown costs or fees leave aggregate profit and margin blank. Profit uses the Finances estimates or reconciled amounts before ad spend.
 - Advertising attribution stays separate from delivered sales. Ratios use aggregate amounts. Undefined rates are blank in CSV. The chart shows up to twelve groups, and Export CSV includes all filtered groups plus totals in the current sort order.
+
+## Phase 17 — Public API and integrations
+
+Select the business first. In Account → API and integrations, create a separate key for each connection. Only the business owner can issue or revoke keys. Choose the minimum permissions and 7, 30 or 90 days. Copy the key once and keep it in the client’s secret store. COMVAYU retains its digest and last six characters. There are at most 10 active keys per business. To rotate a key, create a replacement, change your integration and revoke the old one. Database recovery revokes restored keys.
+
+[OpenAPI specification](https://comvayu-production.up.railway.app/api/v1/openapi.json) · [Google Sheets connector](https://comvayu-production.up.railway.app/api/v1/sheets.gs)
+
+All data endpoints use HTTPS and Authorization: Bearer followed by the key. Use server-side clients. Never put a key in the URL. Rate limit is 120 requests per key per minute. Use Retry-After on HTTP 429.
+
+| Method and path | Permission | Result |
+|---|---|---|
+| GET /api/v1/products | products:read | ID, SKU, channel, product name, category and price |
+| GET /api/v1/inventory | inventory:read | SKU, channel and calculated balances, thresholds and stock status |
+| GET /api/v1/orders | orders:read | Marketplace order lines |
+| POST /api/v1/orders | orders:import | Append new order lines to this business |
+
+Example using an environment variable in a shell:
+
+~~~sh
+curl -H "Authorization: Bearer $COMVAYU_KEY" 'https://comvayu-production.up.railway.app/api/v1/inventory?limit=50'
+~~~
+
+Reads return items, total, nextOffset and version. For subsequent pages send offset=nextOffset and the first version. Stop at null. Limit defaults to 50 and accepts 1–100. Restart the entire read on a version conflict (409). The API reads saved workspace records. Open the workspace to apply pending marketplace syncs.
+
+### Import example
+
+POST JSON with Content-Type application/json. Use 1–100 lines per request and a maximum body of 256,000 bytes. Dates are YYYY-MM-DD. Quantity and INR unit price are strings.
+
+~~~json
+{"items":[{"orderId":"EX-1","sku":"CUP-1","marketplace":"Other","date":"2026-12-16","quantity":"2","unitPrice":"199.50","status":"Pending"}]}
+~~~
+
+Marketplace, order ID and case-insensitive SKU identify each line. Exact retries count as unchanged. A conflict with a stored line rejects the batch (409). Duplicate lines within one request fail validation (400). Imports create order records and notifications. They do not modify marketplace stores or automatically debit inventory. Reload open dashboards before further edits.
+
+### Google Sheets
+
+Use a private spreadsheet with trusted editors. Download the connector, paste into Extensions → Apps Script, save and reload the spreadsheet. Use COMVAYU → Connect read-only key. Choose a refresh command and authorize the script if Google prompts you. The connector stores the key in Apps Script user properties. Use a separate spreadsheet for each business. Refresh replaces the connector’s own data range after a successful read. Disconnect removes the stored key. Revoke it in COMVAYU and remove exported rows separately if needed.
+
+### Make or Zapier
+
+Use an HTTP request action with a secure Bearer credential and GET one of the read URLs. Iterate over items and follow pagination. For incoming orders use a dedicated orders:import key and POST the example structure. Keep secrets out of workflow logs. These are HTTP workflows configured in the external service. No workflows are enabled automatically.
