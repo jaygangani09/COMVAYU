@@ -142,6 +142,8 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await click('Users')
   await page.getByText('No sellers to display.').waitFor()
   await call('/admin/api/events',403,staff)
+  const recent=async()=> (await (await call('/admin/api/recent-sellers',200,staff)).json()).events
+  assert.deepEqual(await recent(),[])
   const child={name:'managed'+Date.now(),password:'seller-test-pass-2026'}
   await call('/admin/api/sellers',400,staff,{...child,role:'Admin'})
   await call('/admin/api/sellers',400,staff,{...child,password:'short'})
@@ -183,12 +185,19 @@ test('admin separation, account permissions, invitations, maintenance and browse
   assert.ok(group.events.some(e=>e.name===operator.name))
   assert.ok(group.events.some(e=>e.name===child.name&&e.creator===operator.name&&e.event==='Signed in'))
   assert.ok(!group.events.some(e=>e.name===seller.name))
+  await click('Overview')
+  const latest=page.locator('#recentRows tr').filter({hasText:child.name}).first()
+  await latest.waitFor()
+  assert.ok((await latest.innerText()).includes(operator.name))
+  assert.ok((await recent()).every(e=>e.name===child.name))
+  await click('Users')
   const childPolicy={...assigned,target:childState.id}
   await call('/super-admin/api/account',200,admin,{...childPolicy,suspended:true})
   await call('/admin/api/status',409,staff,{target:childState.id,suspended:false})
   await call('/super-admin/api/account',200,admin,{...childPolicy,manager:''})
   await call('/admin/api/status',403,staff,{target:childState.id,suspended:true})
   await call('/admin/api/seller-history',403,staff,{target:childState.id})
+  assert.deepEqual(await recent(),[])
   assert.equal((await get()).users.find(u=>u.id===childState.id).createdBy,staffId)
   assert.ok(!(await (await call('/admin/api/overview',200,staff)).json()).users.some(u=>u.id===childState.id))
 

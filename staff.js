@@ -17,6 +17,26 @@ function render(){
   get('rows').innerHTML=matches.map(a=>'<tr><td><b>'+escapeText(a.name)+'</b><small>'+(a.own?'Created by you':'Assigned to you')+'</small></td><td><span class="tag '+(a.suspended?'warn':'')+'">'+(a.suspended?'Suspended':'Enabled')+'</span></td><td>'+(a.lastLogin?new Date(a.lastLogin).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}):'—')+'</td><td>'+a.requests+'</td><td>'+(writable&&(!a.suspended||a.reversible)?'<button data-id="'+a.id+'">'+(a.suspended?'Activate':'Deactivate')+'</button>':'—')+'</td><td>'+(writable?'<button data-history="'+a.id+'">View activity</button>':'—')+'</td></tr>').join('')||
     '<tr><td colspan="6">'+(accounts.length?'No matching sellers.':'No sellers to display.')+'</td></tr>'
 }
+let recentVersion=0
+async function recentActivity(){
+  const version=++recentVersion
+  const panel=get('recent'),rows=get('recentRows')
+  panel.hidden=!writable||!get('directory').hidden
+  if(panel.hidden||document.hidden)return
+  try{
+    const {events}=await request('api/recent-sellers')
+    if(version!==recentVersion)return
+    const creator=escapeText(get('identity').textContent)
+    rows.innerHTML=events.map(e=>{
+      const time=new Date(e.occurred).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'})
+      return '<tr><td>'+escapeText(e.name)+'</td><td>'+creator+'</td><td>'+escapeText(e.event)+'</td><td>'+time+'</td></tr>'
+    }).join('')||'<tr><td colspan="4">No seller activity yet.</td></tr>'
+  }catch{
+    if(version===recentVersion)rows.innerHTML='<tr><td colspan="4">Unable to load activity. Retrying…</td></tr>'
+  }
+}
+setInterval(recentActivity,10000)
+document.addEventListener('visibilitychange',recentActivity)
 function selectSection(section){
   for(const key of ['overview','users']){
     const current=section===key
@@ -26,6 +46,7 @@ function selectSection(section){
   }
   get('cards').style.display=section==='overview'?'grid':'none'
   get('directory').hidden=section!=='users'
+  recentActivity()
 }
 get('overview').onclick=()=>selectSection('overview')
 get('users').onclick=()=>selectSection('users')
@@ -41,6 +62,7 @@ async function refresh(){
     const metrics=[[writable?'Sellers you created':'Assigned sellers',accounts.length],['Enabled',accounts.length-suspended],['Suspended',suspended],['AI completions · 30 days',accounts.reduce((sum,x)=>sum+x.requests,0)]]
     get('cards').innerHTML=metrics.map(([title,n])=>'<article>'+title+'<b>'+n+'</b></article>').join('')
     render()
+    recentActivity()
   }catch(e){showError(e)}
 }
 const popup=get('createSeller'),form=get('sellerForm')

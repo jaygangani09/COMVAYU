@@ -207,6 +207,18 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     }
     if(endpoint==='GET /admin/app.js')return send(read(master?'admin.js':'staff.js'),'text/javascript; charset=utf-8')
     if(!master){
+      if(endpoint==='GET /admin/api/recent-sellers'){
+        check(me.role==='Admin',403,'Action unavailable.')
+        const rows=await sql(`SELECT u.name,a.event,a.occurred FROM cv_users u
+          JOIN cv_audit a ON a.owner=u.id
+          WHERE u.id<>$2 AND u.name<>$3 AND u.access_policy->>'manager'=$1
+          AND u.access_policy->>'createdBy'=$1
+          AND NOT coalesce((u.access_policy->>'staff')::boolean,false)
+          AND NOT coalesce((u.access_policy->>'auditor')::boolean,false)
+          AND NOT coalesce((u.access_policy->>'archived')::boolean,false)
+          ORDER BY a.id DESC LIMIT 6`,id,root,internal)
+        return send({events:rows.rows})
+      }
       if(endpoint==='POST /admin/api/seller-history'){
         const {target}=await body(req,1024)||{}
         check(me.role==='Admin'&&typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target)&&target!==root,403,'Action unavailable.')
