@@ -65,7 +65,7 @@ async function accountAction(u,action){
       line('Text per hour / images per day',u.text+' / '+u.images)+
       (u.role==='Seller'?line('Assigned to',escapeText(state.users.find(x=>x.id===u.manager)?.name||'Unassigned')):'<p>Assigned sellers · '+escapeText(assigned.join(', ')||'None')+'</p>')+
       (!u.archived&&!u.pending?'<button id="revoke">Sign out all sessions</button>':'')+
-      '<h3>Latest 100 events</h3>'+result.events.map(e=>'<div class="line">'+escapeText(e.event)+'<small>'+when(e.occurred)+' IST</small></div>').join('')
+      '<h3>Latest 100 events</h3>'+result.events.map(e=>'<div class="line"><span>'+escapeText(e.event)+'</span><small>'+when(e.occurred)+' IST</small></div>').join('')
     el('done').onclick=()=>pop.close()
     if(el('revoke'))el('revoke').onclick=()=>accountAction(u,'revoke').catch(error)
     pop.showModal()
