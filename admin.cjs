@@ -52,7 +52,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
   }
   function profile(u){
     const p=u.access_policy||{}
-    return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.staff?'Admin':root&&p.auditor?'Auditor':'Seller',manager:p.manager||'',suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
+    return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.staff?'Admin':root&&p.auditor?'Auditor':'Seller',manager:p.manager||'',pending:!!p.pending,archived:!!p.archived,expires:p.setup?.until,suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
   }
   const invitation=code=>'cv:signup:'+hash(code).toString('hex')
   async function authorizeSignup(name,code,invite){
@@ -61,6 +61,79 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     const key=invitation(code)
     check(await redis.get(key)===name&&await redis.getDel(key)===name,403,'A valid workspace invitation is required.')
   }
+  function setupCode(){
+    const code=token().slice(0,32)
+    return {code,setup:{digest:hash(code).toString('hex'),until:Date.now()+86400000}}
+  }
+  async function activate(input){
+    const name=String(input?.name||'').trim().toLowerCase()
+    const code=String(input?.invite||'').trim()
+    const row=await one('SELECT id,access_policy FROM cv_users WHERE name=$1',name)
+    const p=row?.access_policy
+    check(row&&row.id!==root&&p?.pending&&!p.archived&&p.setup?.until>Date.now()&&timingSafeEqual(hash(code),Buffer.from(p.setup.digest,'hex')),403,'Invalid or expired setup code.')
+    const salt=token()
+    const digest=await secretDigest(input.password,salt)
+    await locked(row.id,async(_,query)=>{
+      const result=await query(`UPDATE cv_users SET salt=$1,digest=$2,session_version=session_version+1,
+        access_policy=(access_policy-'pending'-'setup')||'{"suspended":false}'::jsonb
+        WHERE id=$3 AND access_policy->'setup'->>'digest'=$4 AND access_policy->>'pending'='true'
+        AND (access_policy->'setup'->>'until')::bigint>$5`,salt,digest,row.id,p.setup.digest,Date.now())
+      check(result.rowCount,409,'Setup code changed. Request a new code.')
+      await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',row.id,'Account setup completed')
+    })
+    return {panel:p.staff?'/admin':'/'}
+  }
+  async function manage(data,id){
+    const {action,target}=data||{}
+    if(action==='create'){
+      const name=String(data.name||'').trim().toLowerCase()
+      check(/^[a-z0-9._-]{3,48}$/.test(name)&&name!==reserved&&['Admin','Seller'].includes(data.role),400,'Check username and role.')
+      const {code,setup}=setupCode()
+      const policy={staff:data.role==='Admin',pending:true,suspended:true,setup}
+      const result=await one(`WITH created AS (
+        INSERT INTO cv_users(name,salt,digest,revision,access_policy) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT DO NOTHING RETURNING id)
+        INSERT INTO cv_audit(owner,event) SELECT $6,$7 FROM created RETURNING id`,
+        name,token(),Buffer.from(token()),token(),JSON.stringify(policy),id,'Created '+data.role+' · '+name)
+      check(result,409,'Username already registered, including removed accounts.')
+      return {code,name}
+    }
+    check(typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target)&&target!==root,403,'Protected account.')
+    return locked(target,async(_,query)=>{
+      const row=(await query('SELECT name,access_policy FROM cv_users WHERE id=$1',target)).rows[0]
+      check(row&&row.name!==internal,404,'Account unavailable.')
+      if(action==='monitor'){
+        const events=(await query('SELECT event,occurred FROM cv_audit WHERE owner=$1 ORDER BY id DESC LIMIT 100',target)).rows
+        return {events}
+      }
+      const p=row.access_policy||{}
+      let result={ok:true}
+      const ready=!p.pending&&!p.archived
+      if(action==='reissue'&&p.pending&&!p.archived){
+        const {code,setup}=setupCode()
+        p.setup=setup
+        result={code,name:row.name}
+      }else if(action==='remove'&&!p.archived){
+        p.archived=true
+        p.suspended=true
+        p.manager=''
+        delete p.setup
+        await query("UPDATE cv_users SET access_policy=access_policy-'manager'-'pausedBy' WHERE access_policy->>'manager'=$1",target)
+      }else if(action==='restore'&&p.archived){
+        delete p.archived
+        p.suspended=true
+      }else if(action==='activate'&&ready&&p.suspended){
+        p.suspended=false
+      }else if(action==='deactivate'&&ready&&!p.suspended){
+        p.suspended=true
+      }else if(action!=='revoke'||!ready)check(false,409,'Account status changed. Refresh before continuing.')
+      if(action!=='revoke')delete p.pausedBy
+      await query('UPDATE cv_users SET access_policy=$1,session_version=session_version+1 WHERE id=$2',JSON.stringify(p),target)
+      await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Account '+row.name+' · '+action,target,'Account control · '+action)
+      return result
+    })
+  }
+
   async function route(req,res,send){
     const master=req.url==='/super-admin'||req.url.startsWith('/super-admin/')
     const base=master?'/super-admin':'/admin'
@@ -152,6 +225,7 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     check(id===root,403,'Super Admin access required.')
     check(req.method==='POST',404,'Not found')
     const data=await body(req,4096)
+    if(endpoint==='POST /admin/api/manage')return send(await manage(data,id))
     if(endpoint==='POST /admin/api/invite'){
       const name=String(data?.name||'').trim().toLowerCase()
       check((await settings()).registration&&/^[a-z0-9._-]{3,48}$/.test(name)&&name!==reserved,400,'Check username and registration settings.')
@@ -177,6 +251,8 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
       check(['Admin','Auditor','Seller'].includes(role)&&typeof suspended==='boolean'&&Number.isInteger(text)&&text>=0&&text<=300&&Number.isInteger(images)&&images>=0&&images<=50&&['Standard','Trial','Custom'].includes(plan),400,'Check account controls.')
       await locked(target,async(current,query)=>{
         check(current,404,'Account unavailable.')
+        const before=(await query('SELECT name,access_policy FROM cv_users WHERE id=$1',target)).rows[0]
+        check(before.name!==internal&&!before.access_policy?.archived&&!before.access_policy?.pending,409,'Restore or complete setup first.')
         check(typeof manager==='string'&&(!manager||role==='Seller'&&manager!==target&&/^[1-9]\d{0,17}$/.test(manager)),400,'Invalid assignment.')
         if(manager){
           const assigned=(await query('SELECT id,access_policy FROM cv_users WHERE id=$1 FOR SHARE',manager)).rows[0]
@@ -192,5 +268,5 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
     }
     check(false,404,'Not found')
   }
-  return {route,settings,authorizeSignup,root}
+  return {route,settings,authorizeSignup,activate,root}
 }

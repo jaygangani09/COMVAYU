@@ -223,6 +223,25 @@ async function createApp(folder,invite,secure=true){
   const inventory=read('inventory.js')
   const dashboard=read('index.html').replace('<script>','<script>window.requireCloud=true</script><script src="/cloud.js"></script><script>')
   const login=read('login.html'), client=read('cloud.js')
+  const activation=login.split('<button id="toggle">')[0].replace('Welcome back','Set up your account')
+    .replace('Sign in to your private listing workspace.','Enter the username and one-time code you received. Choose your own password.')
+    .replace('hidden id="invitation"','id="invitation"').replace('Invitation code','Setup code').replace('disabled></label>','required></label>')
+    .replace('current-password','new-password').replace('>Sign in</button>','>Complete setup</button>')+
+    `</main><script>
+      const form=document.querySelector('form')
+      form.onsubmit=async e=>{
+        e.preventDefault()
+        const btn=form.querySelector('button')
+        btn.disabled=true
+        try{
+          const r=await fetch('/api/activate',{method:'POST',headers:{'Content-Type':'application/json','X-Comvayu':'1'},body:JSON.stringify(Object.fromEntries(new FormData(form)))})
+          const result=await r.json()
+          if(!r.ok)throw Error(result.error)
+          form.reset()
+          location.replace(result.panel)
+        }catch(err){document.getElementById('error').textContent=err.message;btn.disabled=false}
+      }
+    </script></html>`
   let busy=0
   const backupHealth={state:process.env.CV_BACKUP_BUCKET?'Checking':'Not configured',verified:null}
 
@@ -281,15 +300,17 @@ async function createApp(folder,invite,secure=true){
         }
         check(false,503,'Maintenance in progress. Please try later.')
       }
-      if(route==='POST /api/signup'||route==='POST /api/login'){
+      if(route==='GET /activate')return send(activation,'text/html; charset=utf-8')
+      if(route==='POST /api/activate'||route==='POST /api/signup'||route==='POST /api/login'){
         const signup=route.endsWith('signup')
         const input=await body(req,4096)
         const name=String(input?.name||'').trim().toLowerCase()
         check(/^[a-z0-9._-]{3,48}$/.test(name)&&typeof input.password==='string'&&input.password.length>=12&&input.password.length<=256,400,'Use a valid username and a password of 12–256 characters.')
-        const limit='cv:attempts:'+name
+        const limit=(route==='POST /api/activate'?'cv:activation:':'cv:attempts:')+name
         const [attempts]=await redis.multi().incr(limit).expire(limit,600,'NX').exec()
         check(attempts<=10 && busy<3,429,'Too many attempts. Try again later.')
 
+        if(route==='POST /api/activate')return send(await administration.activate(input))
         if(signup)await administration.authorizeSignup(name,String(input.invite||''),invite)
         const old=await one('SELECT id,salt,digest,session_version,access_policy FROM cv_users WHERE name=$1',name)
         const salt=old?.salt||token()

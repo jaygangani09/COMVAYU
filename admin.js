@@ -24,21 +24,91 @@ function system(){
   return '<div class="pair"><article><h2>Infrastructure</h2>'+line('PostgreSQL',mb(state.database))+line('Redis',badge(state.redis?'Connected':'Unavailable',state.redis))+line('Image storage',badge(state.writable?'Writable':'Unavailable',state.writable))+line('Images generated · 30 days',usersImageCount())+line('Private images',mb(state.users.reduce((s,u)=>s+u.bytes,0)))+line('Application backup',badge(state.backup.state,state.backup.state==='Verified'))+line('Last verified · IST',when(state.backup.verified))+'</article><article><h2>Service configuration</h2>'+
     Object.entries({Ollama:state.ai.text,Cloudflare:state.ai.image,...state.enabled}).map(([k,v])=>line(k,badge(v?'Configured':'Not configured',v))).join('')+line('Marketplace imports',state.settings.polling?'Enabled':'Paused')+'<p>Configuration shows credential availability. Live provider requests are not issued here.</p></article></div>'
 }
+let statusFilter=''
+const statusOf=u=>u.archived?'Removed':u.pending?'Pending':u.suspended?'Suspended':'Enabled'
+const visibleUsers=()=>state.users.filter(u=>(!roleFilter||u.role===roleFilter)&&
+  (statusFilter?statusOf(u)===statusFilter:!u.archived)&&u.name.includes(search.toLowerCase().trim()))
 function listing(){
   const managers=new Map(state.users.filter(u=>['Admin','Auditor'].includes(u.role)).map(u=>[u.id,u.name]))
-  const users=state.users.filter(u=>(!roleFilter||u.role===roleFilter)&&u.name.includes(search.toLowerCase().trim()))
+  const users=visibleUsers()
   if(!users.length)return '<p>No matching users.</p>'
-  return table(['Account','Access','Assigned to','Status','Last login · IST','AI · 30 days','Image generations','Image storage','Text / h · Images / day',''],users.map(u=>'<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+(u.role==='Seller'?escapeText(managers.get(u.manager)||'Unassigned'):'—')+'</td><td>'+badge(u.suspended?'Suspended':'Enabled',!u.suspended)+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+u.generatedImages+'</td><td>'+mb(u.bytes)+'</td><td>'+u.text+' · '+u.images+'</td><td>'+(admin&&u.role!=='Super Admin'?'<button data-edit="'+u.id+'">Manage</button>':'')+'</td></tr>').join(''))
+  return table(['Account','Role','Status','Actions','Assigned to','Last login · IST','AI · 30 days','Storage'],users.map(u=>{
+    const action=(key,label)=>'<button data-user="'+u.id+'" data-action="'+key+'">'+label+'</button>'
+    const buttons=u.role==='Super Admin'?'Protected':action('monitor','Monitor')+(u.archived?action('restore','Restore'):
+      (u.pending?action('reissue','New code'):'<button data-edit="'+u.id+'">Manage</button>'+action(u.suspended?'activate':'deactivate',u.suspended?'Activate':'Deactivate'))+action('remove','Remove'))
+    return '<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+badge(statusOf(u),!u.suspended)+'</td><td class="actions">'+buttons+'</td><td>'+(u.role==='Seller'?escapeText(managers.get(u.manager)||'Unassigned'):'—')+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+mb(u.bytes)+'</td></tr>'
+  }).join(''))
 }
+function setupDetails(result,pop){
+  pop.innerHTML='<h2>Account ready for setup</h2><p>Send these details privately. The code works once and expires in 24 hours.</p><label>Setup page<input readonly value="'+escapeText(location.origin+'/activate')+'"></label><label>Username<input readonly value="'+escapeText(result.name)+'"></label><label>Setup code<input readonly value="'+escapeText(result.code)+'"></label><button id="done">Done</button>'
+  el('done').onclick=()=>pop.close()
+}
+function addAccount(role){
+  dialog('Add '+role,'<label>Username<input name="name" required minlength="3" maxlength="48" autocomplete="off"></label><p>Create a pending '+role+' account. The recipient chooses their password using a private setup code.</p>','Create account',async(f,pop)=>{
+    const result=await api('api/manage',{action:'create',name:f.get('name'),role})
+    page=1
+    search=result.name
+    statusFilter=roleFilter=''
+    setupDetails(result,pop)
+  })
+}
+async function accountAction(u,action){
+  if(!u||!admin)return
+  const pop=el('popup')
+  if(action==='monitor'){
+    const result=await api('api/manage',{action,target:u.id})
+    const assigned=state.users.filter(x=>x.manager===u.id).map(x=>x.name)
+    pop.innerHTML='<div class="row"><h2>'+escapeText(u.name)+'</h2><button id="done">Close</button></div>'+
+      line(u.role,badge(statusOf(u),!u.suspended))+line('Last login · IST',when(u.lastLogin))+line('Last activity · IST',when(u.lastActivity))+
+      (u.pending?line('Setup expires · IST',when(u.expires)):'')+
+      line('AI completions · 30 days',u.generations)+line('Images generated · 30 days',u.generatedImages)+line('Image storage',mb(u.bytes))+
+      line('Text per hour / images per day',u.text+' / '+u.images)+
+      (u.role==='Seller'?line('Assigned to',escapeText(state.users.find(x=>x.id===u.manager)?.name||'Unassigned')):'<p>Assigned sellers · '+escapeText(assigned.join(', ')||'None')+'</p>')+
+      (!u.archived&&!u.pending?'<button id="revoke">Sign out all sessions</button>':'')+
+      '<h3>Latest 100 events</h3>'+result.events.map(e=>'<div class="line">'+escapeText(e.event)+'<small>'+when(e.occurred)+' IST</small></div>').join('')
+    el('done').onclick=()=>pop.close()
+    if(el('revoke'))el('revoke').onclick=()=>accountAction(u,'revoke').catch(error)
+    pop.showModal()
+    return
+  }
+  const note={
+    activate:'Enable sign-in for this account?',
+    deactivate:'Block sign-in and end all current sessions?',
+    revoke:'Sign out this account on every device?',
+    reissue:'Replace the previous setup code with a new one?',
+    remove:'Remove from the active directory, end sessions and clear assignments? Data will be retained. Use the Removed filter to restore.',
+    restore:'Restore to the directory? Access stays disabled until you activate the account or issue a new setup code.'
+  }
+  if(!note[action]||!confirm(u.name+' · '+note[action]))return
+  const result=await api('api/manage',{target:u.id,action})
+  if(result.code){setupDetails(result,pop);pop.showModal()}
+  else if(pop.open)pop.close()
+  await loadState()
+  el('message').textContent='Updated '+u.name+' · '+action
+}
+function exportDirectory(){
+  const rows=visibleUsers().map(u=>[u.id,u.name,u.role,statusOf(u),u.manager,u.lastLogin,u.lastActivity,u.generations,u.generatedImages,u.bytes])
+  const data=[['ID','Username','Role','Status','Manager ID','Last login UTC','Last activity UTC','AI completions 30 days','Images 30 days','Image bytes'],...rows]
+  const csv=data.map(row=>row.map(v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\r\n')
+  const link=document.createElement('a')
+  link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}))
+  link.download='COMVAYU-accounts.csv'
+  link.click()
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+
 function render(){
   el('nav').innerHTML=tabs.slice(0,admin?5:4).map((s,i)=>'<button data-tab="'+i+'" class="'+(i===page?'on':'')+'">'+s+'</button>').join('')
   el('title').textContent=page?tabs[page]:'Platform overview'
-  const users=state.users,suspended=users.filter(x=>x.suspended).length
+  const users=state.users.filter(u=>!u.archived),suspended=users.filter(x=>x.suspended&&!x.pending).length
   if(!page){
-    const metrics=[['Registered users',users.length],['Enabled accounts',users.length-suspended],['Suspended',suspended],['AI completions · 30 days',users.reduce((s,u)=>s+u.generations,0)]]
+    const metrics=[['Registered users',users.length],['Enabled accounts',users.filter(u=>!u.suspended).length],['Suspended',suspended],['AI completions · 30 days',users.reduce((s,u)=>s+u.generations,0)]]
     el('content').innerHTML='<div class="cards">'+metrics.map(([k,v])=>'<article>'+k+'<b>'+v+'</b></article>').join('')+'</div>'+system()+activity(6)
   }else if(page===1){
-    el('content').innerHTML='<article><div class="row"><h2>Account directory</h2><select id="roleFilter" aria-label="Filter by role"><option value="">All roles</option><option>Admin</option><option>Seller</option><option>Auditor</option></select><input id="search" aria-label="Search users" placeholder="Search usernames"></div><div id="directory">'+listing()+'</div></article>'
+    el('content').innerHTML='<article><div class="row"><h2>Account directory</h2><select aria-label="Account status" id="statusFilter"><option value="">Current accounts</option><option>Enabled</option><option>Pending</option><option>Suspended</option><option>Removed</option></select><select id="roleFilter" aria-label="Filter by role"><option value="">All roles</option><option>Admin</option><option>Seller</option><option>Auditor</option></select><input id="search" aria-label="Search users" placeholder="Search usernames"><button id="exportUsers">Export CSV</button></div><div id="directory">'+listing()+'</div></article>'
+    el('statusFilter').value=statusFilter
+    el('statusFilter').onchange=e=>{statusFilter=e.target.value;el('directory').innerHTML=listing()}
+    el('exportUsers').onclick=exportDirectory
     el('roleFilter').value=roleFilter
     el('roleFilter').onchange=e=>{roleFilter=e.target.value;el('directory').innerHTML=listing()}
     el('search').value=search
@@ -66,6 +136,7 @@ async function loadState(){
     admin=state.me.role==='Super Admin'
     el('identity').textContent=state.me.name+' · '+state.me.role
     el('brand').textContent=state.settings.brand
+    el('newAdmin').hidden=el('newSeller').hidden=!admin
     el('invite').hidden=!admin||!state.settings.registration
     el('refreshTime').textContent='Updated '+when(Date.now())+' IST'
     render()
@@ -83,6 +154,8 @@ function dialog(title,fields,label,submit){
     try{await submit(f,pop);await loadState()}catch(err){pop.querySelector('[role=alert]').textContent=err.message;e.submitter.disabled=false}
   }
 }
+el('newAdmin').onclick=()=>addAccount('Admin')
+el('newSeller').onclick=()=>addAccount('Seller')
 el('invite').onclick=()=>dialog('Invite user','<label>New username<input name="name" minlength="3" maxlength="48" required></label><p>Creates a single-use code for this username, valid for 24 hours. Share it privately.</p>','Create invitation',async(f,pop)=>{
   const data=await api('api/invite',{name:f.get('name')})
   pop.innerHTML='<h2>Invitation ready</h2><p>Use this code at the seller sign-up page with username <b>'+escapeText(f.get('name'))+'</b>.</p><label>Invitation code<input readonly value="'+escapeText(data.code)+'"></label><button id="done">Done</button>'
@@ -90,6 +163,8 @@ el('invite').onclick=()=>dialog('Invite user','<label>New username<input name="n
 })
 el('popup').onclose=()=>el('popup').replaceChildren()
 el('content').onclick=e=>{
+  const {user,action}=e.target.dataset
+  if(action)return accountAction(state.users.find(x=>x.id===user),action).catch(error)
   const u=state.users.find(x=>x.id===e.target.dataset.edit)
   if(!u||!admin)return
   const options=(list,value)=>list.map(v=>'<option '+(v===value?'selected':'')+'>'+v+'</option>').join('')
