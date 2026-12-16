@@ -17,7 +17,7 @@ function table(head,body){
   return '<div class="scroll"><table><thead><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>'
 }
 function activity(limit){
-  return '<article><h2>Recent activity</h2>'+table(['Account','Event','Time · IST'],state.events.slice(0,limit).map(e=>'<tr><td>'+escapeText(e.name)+'</td><td>'+escapeText(e.event)+'</td><td>'+when(e.occurred)+'</td></tr>').join(''))+'</article>'
+  return '<article id="recentEvents"><h2>Recent activity</h2>'+table(['Account','Event','Time · IST'],state.events.slice(0,limit).map(e=>'<tr><td>'+escapeText(e.name)+'</td><td>'+escapeText(e.event)+'</td><td>'+when(e.occurred)+'</td></tr>').join(''))+'</article>'
 }
 function usersImageCount(){return state.users.reduce((n,u)=>n+u.generatedImages,0)}
 function system(){
@@ -213,3 +213,19 @@ el('exit').onclick=async()=>{try{await api('logout',{});location.replace('/super
 setTimeout(()=>location.replace('/super-admin'),1800000)
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
 loadState()
+
+let polling=false
+setInterval(async()=>{
+  const feed=el('recentEvents')
+  if(!feed||document.hidden||polling)return
+  polling=true
+  try{
+    const {events}=await api('api/events')
+    if(feed.isConnected){
+      state.events=events
+      feed.outerHTML=activity(page===2?100:6)
+    }
+  }catch{
+    if(feed.isConnected)feed.querySelector('h2').textContent='Recent activity · reconnecting…'
+  }finally{polling=false}
+},10000)

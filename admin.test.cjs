@@ -137,7 +137,13 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await page.getByLabel('Username').fill(operator.name)
   await page.getByLabel('Password',{exact:true}).fill(password)
   await click('Sign in')
+  await page.locator('nav').waitFor()
+  assert.deepEqual(await page.locator('nav button').allTextContents(),['Overview','Users'])
+  await click('Users')
   await page.getByText(seller.name,{exact:true}).waitFor()
+  await call('/admin/api/events',403,staff)
+  const feed=await (await call('/super-admin/api/events',200,admin)).json()
+  assert.ok(feed.events.some(e=>e.name===operator.name&&e.event==='Seller '+seller.name+' reactivated'))
   const child={name:'managed'+Date.now(),password:'seller-test-pass-2026'}
   await call('/admin/api/sellers',400,staff,{...child,role:'Admin'})
   await call('/admin/api/sellers',400,staff,{...child,password:'short'})

@@ -248,11 +248,16 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
         check(u&&u.name!==internal&&profile(u).role==='Seller'&&u.access_policy?.manager===id,403,'Action unavailable.')
         check(profile(u).suspended!==suspended&&(suspended||u.access_policy.pausedBy===id),409,'Refresh the seller list.')
         await query('UPDATE cv_users SET access_policy=access_policy||$1::jsonb,session_version=session_version+1 WHERE id=$2',JSON.stringify({suspended,pausedBy:suspended?id:null}),target)
-        await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Seller '+target+(suspended?' suspended':' reactivated'),target,'Administrator updated account access')
+        await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Seller '+u.name+(suspended?' suspended':' reactivated'),target,'Administrator updated account access')
       })
       return send({ok:true})
     }
 
+    async function recentEvents(){
+      const events=await sql('SELECT u.name,a.event,a.occurred FROM cv_audit a JOIN cv_users u ON u.id=a.owner ORDER BY a.id DESC LIMIT 100')
+      return events.rows.map(e=>e.name===internal?{...e,name:reserved}:e)
+    }
+    if(endpoint==='GET /admin/api/events')return send({events:await recentEvents()})
     if(endpoint==='GET /admin/api/overview'){
       const users=await sql(`SELECT u.id,u.name,u.access_policy,
         a.last_login,a.last_activity,a.generations,a.generated_images,coalesce(i.bytes,0) AS bytes
@@ -261,11 +266,11 @@ module.exports=async function administration({sql,one,redis,read,check,body,toke
         count(*) FILTER (WHERE event='AI request completed · image' AND occurred>=now()-interval '30 days')::int AS generated_images
         FROM cv_audit GROUP BY owner) a ON a.owner=u.id
         LEFT JOIN (SELECT owner,sum(bytes) AS bytes FROM cv_images GROUP BY owner) i ON i.owner=u.id ORDER BY u.id DESC`)
-      const events=await sql('SELECT u.name,a.event,a.occurred FROM cv_audit a JOIN cv_users u ON u.id=a.owner ORDER BY a.id DESC LIMIT 100')
+      const events=await recentEvents()
       const db=await one('SELECT pg_database_size(current_database()) AS bytes')
       const writable=await require('node:fs/promises').access(folder,2).then(()=>true,()=>false)
       return send({me,settings:await settings(),backup:backupHealth,enabled,ai:ai.capabilities(),database:db.bytes,writable,redis:await redis.ping()==='PONG',
-        users:users.rows.map(u=>({...profile(u),lastLogin:u.last_login,lastActivity:u.last_activity,generations:u.generations||0,generatedImages:u.generated_images||0,bytes:Number(u.bytes)})),events:events.rows.map(e=>e.name===internal?{...e,name:reserved}:e)})
+        users:users.rows.map(u=>({...profile(u),lastLogin:u.last_login,lastActivity:u.last_activity,generations:u.generations||0,generatedImages:u.generated_images||0,bytes:Number(u.bytes)})),events})
     }
     check(id===root,403,'Super Admin access required.')
     check(req.method==='POST',404,'Not found')

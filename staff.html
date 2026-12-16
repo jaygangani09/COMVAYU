@@ -2,9 +2,10 @@
 <title>Seller management · COMVAYU</title>
 <link rel="stylesheet" href="/admin/style.css">
 <header><div class="bar"><b class="logo"><svg width="25" height="23" viewBox="0 0 32 30" style="vertical-align:middle"><path fill="#af9aff" d="M1 8L16 1l15 7-15 7zM1 16l5-3 10 5 10-5 5 3-15 7zM1 24l5-3 10 5 10-5 5 3-15 7z"/></svg> COMVAYU <span>Admin</span></b><div class="row"><span id="identity"></span><button id="exit">Sign out</button></div></div></header>
-<main><div class="row" style="margin-bottom:22px"><div><h1>Seller management</h1><p>Review activity and access for your assigned sellers.</p></div><div class="row"><button id="refresh">Refresh</button><button class="primary" hidden id="addSeller">Add Seller</button></div></div>
+<main><div class="row"><div><h1>Seller management</h1><p>Manage access for your assigned sellers.</p></div><div class="row"><button id="refresh">Refresh</button><button class="primary" hidden id="addSeller">Add Seller</button></div></div>
+<nav aria-label="Admin sections"><button id="overview" class="on" aria-current="page" aria-controls="cards">Overview</button><button id="users" aria-controls="directory">Users</button></nav>
 <p id="notice" role="status"></p><p role="alert" id="message"></p><div class="cards" id="cards"></div>
-<article><div class="row"><h2>Seller directory</h2><div class="row"><input aria-label="Search sellers" id="search" placeholder="Search usernames"><select id="status" aria-label="Account status"><option value="">All statuses</option><option>Enabled</option><option>Suspended</option></select></div></div>
+<article id="directory" hidden><div class="row"><h2>Seller directory</h2><div class="row"><input aria-label="Search sellers" id="search" placeholder="Search usernames"><select id="status" aria-label="Account status"><option value="">All statuses</option><option>Enabled</option><option>Suspended</option></select></div></div>
 <div class="scroll"><table><thead><tr><th>Seller ID</th><th>Status</th><th>Last login · IST</th><th>AI · 30 days</th><th>Access</th></tr></thead><tbody id="rows"></tbody></table></div></article></main>
 <dialog id="createSeller"><h2>Add Seller</h2><p>This seller will be assigned to you and can sign in immediately.</p>
 <form id="sellerForm">

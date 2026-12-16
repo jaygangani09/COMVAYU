@@ -17,6 +17,18 @@ function render(){
   get('rows').innerHTML=matches.map(a=>'<tr><td><b>'+escapeText(a.name)+'</b><small>'+(a.own?'Created by you':'Assigned to you')+'</small></td><td><span class="tag '+(a.suspended?'warn':'')+'">'+(a.suspended?'Suspended':'Enabled')+'</span></td><td>'+(a.lastLogin?new Date(a.lastLogin).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}):'—')+'</td><td>'+a.requests+'</td><td>'+(writable&&(!a.suspended||a.reversible)?'<button data-id="'+a.id+'">'+(a.suspended?'Activate':'Deactivate')+'</button>':'—')+'</td></tr>').join('')||
     '<tr><td colspan="5">'+(accounts.length?'No matching sellers.':'No sellers assigned yet.')+'</td></tr>'
 }
+function selectSection(section){
+  for(const key of ['overview','users']){
+    const current=section===key
+    get(key).classList.toggle('on',current)
+    if(current)get(key).setAttribute('aria-current','page')
+    else get(key).removeAttribute('aria-current')
+  }
+  get('cards').style.display=section==='overview'?'grid':'none'
+  get('directory').hidden=section!=='users'
+}
+get('overview').onclick=()=>selectSection('overview')
+get('users').onclick=()=>selectSection('users')
 async function refresh(){
   get('notice').textContent=''
   get('message').textContent=''
@@ -52,6 +64,7 @@ form.onsubmit=async e=>{
   try{
     const result=await request('api/sellers',{name:data.get('name'),password})
     popup.close()
+    selectSection('users')
     get('search').value=''
     get('status').value=''
     await refresh()
