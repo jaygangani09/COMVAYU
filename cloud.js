@@ -1,6 +1,6 @@
 const cloud={
-  selection:location.hash.match(/^#business-([1-9]\d{0,17})$/)?.[1]||'',
-  imageUrl(url){return this.selection?url+'?business='+this.selection:url},
+  selection:window.portalId||location.hash.match(/^#business-([1-9]\d{0,17})$/)?.[1]||'',
+  imageUrl(url){url=url.slice(url.lastIndexOf('/api/images/'));return this.selection?url+'?business='+this.selection:url},
   pending:0, failed:false, queue:Promise.resolve(), status:'Saved',
   async request(url,options={}){
     const response=await fetch(url,{...options,headers:{'X-Comvayu':'1',...(this.selection?{'X-Business':this.selection}:{}),...options.headers}})
@@ -12,16 +12,18 @@ const cloud={
     let state
     try{state=await this.request('/api/workspace')}
     catch(e){
-      if(!this.selection)throw e
+      if(!this.selection||window.portalId)throw e
       history.replaceState(null,'','/')
       this.selection=''
       state=await this.request('/api/workspace')
       alert('That business is unavailable. Opening your own business.')
     }
+    this.applyTheme(state.theme)
+    this.domain=state.domain
     this.business=state.business||{name:'My business',role:'Owner',owner:state.name}
     this.viewer=this.business.role==='Viewer'
     if(this.viewer)this.original=JSON.stringify(state.data||{1:[],2:[],3:[],4:[],6:[],7:[],history:[]})
-    this.request('/api/businesses').then(({businesses})=>{
+    if(!window.portalId)this.request('/api/businesses').then(({businesses})=>{
       this.invitations=businesses.filter(b=>!b.accepted).length
       this.update()
     }).catch(()=>{})
@@ -59,7 +61,8 @@ const cloud={
   },
   account(){
     if(this.failed)return this.recover()
-    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+(matchMedia('(display-mode: standalone)').matches||navigator.standalone?'':'<button type="button" data-install>Install COMVAYU</button><br>')+(this.business.role==='Owner'?button('API and integrations','cloud.integrations()')+'<br>':'')+button('Billing and usage','cloud.billing()')+'<br>'+button('Businesses and team','cloud.teams()')+'<br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+(this.viewer?'':'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p>')+'<br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Security and activity','cloud.security()')+'<br>'+button('Sign out','cloud.logout()'))
+    if(window.portalId)return show('Workspace settings','<p>'+E(this.business.name)+' · '+E(this.business.role)+'</p>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Sign out','cloud.logout()'))
+    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+(matchMedia('(display-mode: standalone)').matches||navigator.standalone?'':'<button type="button" data-install>Install COMVAYU</button><br>')+(this.domain?button('Get portal code','cloud.portalCode()')+'<br>':'')+(this.business.role==='Owner'?button('Branding and domain','cloud.branding()')+'<br>'+button('API and integrations','cloud.integrations()')+'<br>':'')+button('Billing and usage','cloud.billing()')+'<br>'+button('Businesses and team','cloud.teams()')+'<br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+(this.viewer?'':'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p>')+'<br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Security and activity','cloud.security()')+'<br>'+button('Sign out','cloud.logout()'))
   },
   async security(){
     await this.queue
@@ -424,6 +427,7 @@ cloud.openStudio=function(){
 
 cloud.switcher=function(){
   const b=this.business
+  if(window.portalId)return '<b style="max-width:32vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+E(this.theme?.name||b.name)+'</b>'
   return '<button aria-label="Switch business" onclick="cloud.teams()" style="max-width:clamp(95px,18vw,240px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#5836ca;background:#f1eeff">'+E(b.name)+' · '+b.role+'<span id="invitationCount"></span> ▾</button>'
 }
 cloud.switch=async function(id){
@@ -527,6 +531,7 @@ cloud.billing=async function(cycle='monthly'){
 
 cloud.unread=0
 cloud.bell=function(){
+  if(window.portalId)return ''
   return '<button aria-label="Notifications" title="Notifications" onclick="cloud.inbox()" style="position:relative;padding:8px;flex-shrink:0"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 21h4"/></svg><span id="unreadCount" aria-live="polite" style="position:absolute;right:-6px;top:-6px;font-size:11px;background:#6043db;color:white;border-radius:16px;line-height:18px;min-width:18px" '+(this.unread?'':'hidden')+'>'+this.unread+'</span></button>'
 }
 cloud.count=function(n){
@@ -535,6 +540,7 @@ cloud.count=function(n){
   if(badge){badge.hidden=!n;badge.textContent=n}
 }
 cloud.refreshCount=async function(){
+  if(window.portalId)return
   if(!this.name||document.hidden)return
   try{this.count((await this.request('/api/notifications/count')).unread)}catch{}
 }
@@ -628,5 +634,103 @@ cloud.integrations=async function(){
       if(permissions.includes('orders:import')&&!confirm('Allow this integration to add orders to '+business+'?'))return
       run({action:'create',label:form.get('label'),days:Number(form.get('days')),permissions})
     }
+  }catch(e){alert(e.message)}
+}
+
+cloud.applyTheme=function(theme){
+  this.theme=theme
+  document.body.classList.toggle('branded',!!theme)
+  document.body.style.setProperty('--v',theme?.color||'#6544e9')
+  document.title=(theme?.name||'COMVAYU')+' | Listing workspace'
+  document.querySelector('meta[name="theme-color"]').content=theme?.color||'#6544e9'
+  document.querySelector('link[rel=icon]').href=theme?.logo||'/icon-192.png'
+}
+cloud.brandAction=function(data){
+  return this.request('/api/branding',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+}
+cloud.portalCode=async function(){
+  try{
+    const result=await this.brandAction({action:'code'})
+    show('Workspace access','<p>Open <a target="_blank" rel="noopener" href="https://'+E(result.hostname)+'/">'+E(result.hostname)+'</a> and paste this single-use code within two minutes. Keep it private.</p><label>Portal code<input readonly autocomplete="off"></label>')
+    const field=modal.querySelector('input')
+    field.value=result.code
+    field.select()
+    const timeout=setTimeout(()=>{field.value=''},120000)
+    modal.addEventListener('close',()=>{clearTimeout(timeout);field.value=''},{once:true})
+  }catch(e){alert(e.message)}
+}
+cloud.branding=async function(){
+  try{
+    const b=await this.request('/api/branding')
+    const t=b.branding||{name:this.business.name,color:'#6544e9',tagline:'',logo:''}
+    let logo=t.logo
+    const state=b.active?'Active':b.approved?'DNS check overdue':b.verified?'Verified · awaiting approval':'Waiting for DNS'
+    show('Branding and domain','<form id="brandEditor">'+
+      '<div class="note" style="overflow-wrap:anywhere"><div class="flex"><img width="44" height="44" alt="" style="object-fit:contain"><strong></strong></div><p></p></div>'+
+      '<label>Display name<input name="displayName" maxlength="36" required value="'+E(t.name.slice(0,36))+'"></label>'+
+      '<label>Sign-in tagline<input name="tagline" maxlength="120" value="'+E(t.tagline)+'"></label>'+
+      '<label>Accent color<input type="color" name="color" style="height:44px;padding:4px" value="'+E(t.color)+'"></label>'+
+      '<label>Logo · PNG or JPEG up to 2 MB<input type="file" name="logo" accept="image/png,image/jpeg"></label>'+
+      '<button type="button" id="clearLogo">Remove logo</button><p role="alert"></p>'+
+      '<div class="row wrap"><button type="button" id="resetBrand">Restore defaults</button><button class="primary">Save branding</button></div></form>'+
+      '<hr><h3>Custom domain</h3><form id="domainEditor">'+(b.hostname?'<p><b>'+E(b.hostname)+'</b> · '+state+'</p>'+
+      '<p>Add and keep this TXT record. Ask Super Admin to attach the hostname to Railway and approve it after HTTPS is ready.</p>'+
+      '<label>TXT name<input readonly value="_comvayu.'+E(b.hostname)+'"></label><label>TXT value<input readonly value="comvayu-verification='+E(b.challenge)+'"></label>'+
+      '<div class="row wrap"><button type="button" id="removeDomain">Remove domain</button><button>Verify DNS</button></div>':
+      '<label>Hostname<input required name="hostname" maxlength="240" placeholder="shop.example.com"></label><button>Request domain</button>')+'<p role="alert"></p></form>')
+    const form=document.getElementById('brandEditor'),domain=document.getElementById('domainEditor')
+    const preview=()=>{
+      const box=form.querySelector('.note'),f=form.elements
+      box.querySelector('strong').textContent=f.displayName.value
+      box.querySelector('strong').style.color=f.color.value
+      box.style.borderLeft='5px solid '+f.color.value
+      box.querySelector('p').textContent=f.tagline.value
+      const image=box.querySelector('img')
+      image.hidden=!logo
+      if(logo)image.src=logo
+    }
+    preview()
+    form.oninput=preview
+    document.getElementById('clearLogo').onclick=()=>{form.elements.logo.value='';logo='';preview()}
+    form.elements.logo.onchange=async e=>{
+      const file=e.target.files[0]
+      if(!file)return
+      const status=form.querySelector('[role=alert]')
+      form.inert=true
+      try{
+        if(file.size>2097152||!['image/png','image/jpeg'].includes(file.type))throw Error()
+        const image=await createImageBitmap(file)
+        const canvas=document.createElement('canvas')
+        canvas.width=canvas.height=192
+        const scale=192/Math.max(image.width,image.height),w=image.width*scale,h=image.height*scale
+        canvas.getContext('2d').drawImage(image,(192-w)/2,(192-h)/2,w,h)
+        image.close()
+        logo=canvas.toDataURL('image/png')
+        status.textContent=''
+        preview()
+      }catch{status.textContent='Choose a valid PNG or JPEG up to 2 MB.'}
+      finally{form.inert=false}
+    }
+    const submit=async (box,payload)=>{
+      if(box.inert)return
+      box.inert=true
+      try{
+        const updated=await this.brandAction(payload)
+        this.domain=updated.active?updated.hostname:null
+        this.applyTheme(updated.branding)
+        render()
+        if(box===domain&&box.isConnected&&modal.open)await this.branding()
+        else if(box.isConnected)modal.close()
+      }catch(e){box.querySelector('[role=alert]').textContent=e.message}
+      finally{box.inert=false}
+    }
+    form.onsubmit=e=>{
+      e.preventDefault()
+      const f=form.elements
+      submit(form,{action:'save',theme:{name:f.displayName.value,tagline:f.tagline.value,color:f.color.value,logo}})
+    }
+    document.getElementById('resetBrand').onclick=()=>{if(confirm('Restore default branding? Your domain will remain linked.'))submit(form,{action:'reset'})}
+    domain.onsubmit=e=>{e.preventDefault();submit(domain,b.hostname?{action:'verify'}:{action:'domain',hostname:domain.elements.hostname.value})}
+    if(b.hostname)document.getElementById('removeDomain').onclick=()=>{if(confirm('Disconnect this domain and end portal access?'))submit(domain,{action:'remove'})}
   }catch(e){alert(e.message)}
 }

@@ -137,6 +137,7 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  assert.ok((await inbox(b)).items.some(n=>n.title==='Business invitation'))
  await work(b,403)
  await team(b,{action:'accept',business})
+ await call('/api/branding',403,b,'POST',{action:'reset'},scope)
  assert.equal((await work(b)).business.role,'Viewer')
  await team(b,{...invite,action:'role',role:'Editor'},403)
  await call('/api/workspace',403,b,'PUT',{revision:newSpace.revision,data},scope)

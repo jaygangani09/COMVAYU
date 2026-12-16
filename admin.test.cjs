@@ -11,8 +11,9 @@ test('admin separation, account permissions, invitations, maintenance and browse
   delete process.env.COMVAYU_ADMIN_PASSWORD
   const dir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'admin-ci-'))
   let server,url
+  const records=new Map()
   async function start(){
-    server=await createApp(dir,'invite',false)
+    server=await createApp(dir,'invite',false,async name=>records.get(name)||[])
     await new Promise(ok=>server.listen(0,'127.0.0.1',ok))
     url='http://127.0.0.1:'+server.address().port
   }
@@ -49,6 +50,58 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await call('/super-admin/login',403,'',seller)
   await call('/super-admin/api/overview',401,sc)
   const target=(await get()).users.find(u=>u.name===seller.name).id
+  const branding='/api/branding',approval='/super-admin/api/domain'
+  const hostname='store.example.test'
+  const portal=(path,status,cookie='',data,headers={})=>new Promise((resolve,reject)=>{
+    const req=require('node:http').request(url+path,{method:data?'POST':'GET',headers:{host:hostname,cookie,'X-Comvayu':'1',...headers}},res=>{
+      let text=''
+      res.on('data',chunk=>text+=chunk)
+      res.on('end',()=>{
+        if(res.statusCode!==status)return reject(Error(path+' status '+res.statusCode+' expected '+status))
+        resolve({text,session:res.headers['set-cookie']?.[0].split(';')[0]})
+      })
+    })
+    req.on('error',reject)
+    req.end(data?JSON.stringify(data):undefined)
+  })
+  const theme={name:'Willow & Co',tagline:'Your shop',color:'#204128'}
+  await call(branding,400,sc,{action:'save',theme:{...theme,name:'<img>'}})
+  await call(branding,400,sc,{action:'save',theme:{...theme,color:'#ffffff'}})
+  await call(branding,200,sc,{action:'save',theme})
+  await call(branding,400,sc,{action:'domain',hostname:'https://bad.example/path'})
+  const domain=await (await call(branding,200,sc,{action:'domain',hostname})).json()
+  const decision={id:domain.id,hostname,approve:true}
+  await portal('/',404)
+  await call(approval,409,admin,decision)
+  await call(branding,409,sc,{action:'verify'})
+  const freshDomain=await (await call(branding,200,sc,{action:'domain',hostname})).json()
+  records.set('_comvayu.'+hostname,[['comvayu-verification=',freshDomain.challenge]])
+  const redisClient=require('redis').createClient({url:process.env.TEST_REDIS_URL})
+  await redisClient.connect()
+  await redisClient.del('cv:dns-check:'+domain.id)
+  redisClient.destroy()
+  await call(branding,200,sc,{action:'verify'})
+  await portal('/',404)
+  await call(approval,200,admin,decision)
+  assert.match((await portal('/',200)).text,/Willow &amp; Co/)
+  assert.equal(JSON.parse((await portal('/manifest.webmanifest',200)).text).name,theme.name)
+  await portal('/api/workspace',401,sc)
+  await portal('/api/login',404,'',seller)
+  await portal('/super-admin',404)
+  const ticket=await (await call(branding,200,sc,{action:'code'})).json()
+  const portalCookie=(await portal('/api/portal',200,'',ticket)).session
+  await portal('/api/portal',403,'',ticket)
+  await call('/api/workspace',401,portalCookie)
+  const opened=JSON.parse((await portal('/api/workspace',200,portalCookie)).text)
+  assert.equal(opened.business.id,domain.id)
+  assert.equal(opened.theme.color,theme.color)
+  await portal('/api/workspace',403,portalCookie,null,{'X-Business':'999999'})
+  await portal('/api/integrations',404,portalCookie)
+  await portal('/api/billing',404,portalCookie)
+  await call(approval,200,admin,{...decision,approve:false})
+  await portal('/api/workspace',404,portalCookie)
+  await call(branding,200,sc,{action:'remove'})
+  await call(branding,200,sc,{action:'reset'})
   const billingPath='/super-admin/api/billing'
   const grant={target,plan:'Pro',cycle:'monthly',action:'grant'}
   await call(billingPath,401,sc,grant)

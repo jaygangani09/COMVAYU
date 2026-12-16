@@ -10,6 +10,10 @@
 #studio [hidden]{display:none}#studio select{max-width:100%}#studio .primary{width:100%;margin-top:12px}
 #studio output{display:block;margin:12px 0;color:#5132c7}#studio textarea{min-height:110px}
 #studio .reply{min-height:225px}#studio .pick b{color:#5736d1}
+body.branded .primary,body.branded .primary:hover{background:var(--v)}
+body.branded .active,body.branded #dock button[aria-current],body.branded #topbar button[aria-label="Switch business"],body.branded .accountMark{color:var(--v)!important;background:color-mix(in srgb,var(--v) 10%,white)!important}
+body.branded #unreadCount{background:var(--v)!important}
+body.branded .brand img{flex:none}
 .cvAnalytics{display:grid;gap:16px;margin-top:20px;grid-template-columns:minmax(0,1fr)}
 .cvFilters,.cvMetrics{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
 .cvFilters label{margin:14px 0;min-width:0}.cvFilters select,.cvFilters input{width:100%;max-width:100%;margin-top:6px}
@@ -118,6 +122,18 @@ function render(){if(hosted)queueMicrotask(()=>cloud.update());if(!page)cat='';
 side.innerHTML=`<div class="brand"><svg width="32" height="34" viewBox="0 0 32 34"><path fill="#6843ed" d="M1 9L16 1l15 8-15 8zM1 17l5-3 10 6 10-6 5 3-15 8zM1 25l5-3 10 6 10-6 5 3-15 8z"/></svg>COMVAYU<button aria-label="Close menu" class="closeNav" onclick="menu(false)">${ic(12)}</button></div>`+names.map((s,i)=>(i===0?'<small>WORKSPACE</small>':i===4?'<small>OPTIMIZATION</small>':i===6?'<small>MANAGEMENT</small>':'')+button(ic(i===14?2:i===13?2:i===12?1:i===11?4:i===10?2:i===9?6:i===8?1:i)+s,'go('+i+')',page===i?'active':'')).join('')+`<div class="bottom flex">${icon(13,colors[0])}<div>Draft mode<br><small style="padding:0;letter-spacing:0;font-weight:400">No store connected</small></div></div>`
 topbar.innerHTML=`<div class="flex"><button id="menuToggle" class="mobile" aria-label="Open menu" aria-controls="side" aria-expanded="false" onclick="menu(true)">${ic(11)}</button>${hosted?cloud.switcher():`<span class="crumb muted">Workspace &nbsp; ${ic(10,14)}</span>`} <span class="currentPage">${names[page]}</span></div><div class="flex">${button(ic(8,17)+'<em style="font-style:normal">Search workspace</em><span>⌘ K</span>','searchAll()','search')}${d.demo?'<span class="pill">Sample data</span>':''}${hosted?cloud.bell()+'<button onclick="cloud.account()" aria-label="Account and sign out"><span class="accountMark" aria-hidden="true">'+E(cloud.name.slice(0,1).toUpperCase())+'</span><span id="sync"></span><span class="accountName"> · '+E(cloud.name.slice(0,12))+'</span></button>':'<div class="avatar">JG</div>'}</div>`
 if(hosted){
+  if(cloud.theme){
+    const title=document.querySelector('#side .brand')
+    const label=document.createElement('span')
+    label.textContent=cloud.theme.name
+    label.style.cssText='font-size:17px;letter-spacing:-.4px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden'
+    title.querySelector('svg').nextSibling.replaceWith(label)
+    if(cloud.theme.logo){
+      const img=new Image(34,34)
+      img.alt='';img.src=cloud.theme.logo;img.style.objectFit='contain'
+      title.querySelector('svg').replaceWith(img)
+    }else title.querySelector('path').setAttribute('fill',cloud.theme.color)
+  }
   document.querySelector('#topbar .search').setAttribute('aria-label','Search workspace')
   document.getElementById('dock').innerHTML=[[0,0,'Home'],[1,1,'Catalog'],[8,7,'Orders'],[9,6,'Stock'],[14,2,'Analytics']].map(([n,i,label])=>'<button aria-label="Quick '+label+'" '+(page===n?'aria-current="page"':'')+' onclick="go('+n+')">'+ic(i,20)+label+'</button>').join('')
 }
@@ -162,7 +178,7 @@ return '<td title="'+s+'">'+v+'</td>'
 }
 function workspace(){return `<article style="margin-top:22px"><div class="row wrap pad"><div class="flex wrap"><input placeholder="Search records" value="${E(q)}" oninput="q=this.value;results.innerHTML=table(page)+(page===2?priceWatch():'')">${page===7?'':`<select onchange="cat=this.value;render()">${opt(categories(),cat,'All categories')}</select>`}${[4,6].includes(page)?`<select onchange="filter=this.value;render()">${opt([...statuses(page),'open'],filter,'All statuses')}</select>`:''}${button('Clear',"cat=market='';go(page)",'link')}</div>${button('Export CSV','csv()')}</div>${report?'<div class="note">'+E(report.Report)+' · '+E(report.Notes)+'</div>':''}${filter==='lower'||filter==='fields'?'<div class="pad">'+(filter==='lower'?'Below your price':'Missing product details')+'</div>':''}${page===5?'<div class="pad muted">Each missing field or failed check costs 10 points. Review current category rules manually before marking a draft reviewed.</div>':''}${page===4?'<div class="pad muted">Products without images · '+list(1).filter(p=>!p['Image link']).map(p=>'<button style="display:inline-block;margin:4px" onclick="edit(4,-1,d[1]['+d[1].indexOf(p)+'].id)">'+E(p.Product)+'</button>').join('')+'</div>':''}<div id="results">${table(page)}${page===2?priceWatch():""}</div></article>`}
 function runReport(i){let r=d[7][i];market=r.Marketplace;cat=r.Category;go(names.indexOf(r.View));report=r;render()}
-function download(name,data){let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+function download(name,data){if(hosted&&cloud.theme)name=name.replace(/^COMVAYU/i,()=>cloud.theme.name.replace(/[^\p{L}\p{N}_-]/gu,'_'));let a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data]));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
 const orderColumns=['Order ID','SKU','Date','Quantity','Unit price','Status']
 const offerColumns=['SKU','Seller','Listing title','Price','Observed','Source URL','Keywords','Attributes']
 const orderStates=['Pending','Shipped','Delivered','Cancelled','Returned','RTO']
@@ -963,7 +979,7 @@ function priceWatch(){
 function csv(){let keys=[...new Set([...heads[page],...fields[page===5?1:page].filter(k=>k!=='Product reference')])];download(names[page]+'.csv','\ufeff'+[keys,...rows(page).map(r=>keys.map(k=>value(r,k,page)))].map(row=>row.map(x=>'"'+String(x).replace(/^([=+@-])/,"'$1").replaceAll('"','""')+'"').join(',')).join('\r\n'))}
 const statuses=n=>n===4?['Requested','In progress','In review','Done']:['To do','In progress','Done']
 function show(t,body){modal.innerHTML='<div class="row"><h2>'+E(t)+'</h2>'+button(ic(12),'modal.close()','')+'</div>'+body;modal.showModal();modal.scrollTop=0}
-function privateImage(url){return typeof url==='string'&&url.startsWith(location.origin+'/api/images/')&&/^[a-f0-9]{64}$/.test(url.slice((location.origin+'/api/images/').length))}
+function privateImage(url){return typeof url==='string'&&/^(?:https?:\/\/[a-zA-Z0-9.:-]+)?\/api\/images\/[a-f0-9]{64}$/.test(url)}
 function edit(n,i=-1,pid){
  if(hosted&&cloud.viewer)return alert('Read-only business. Ask the owner for Editor access.')
 if([2,3,4,6].includes(n)&&!d[1].length)return show('Add a product first',button('Add product','edit(1)'))

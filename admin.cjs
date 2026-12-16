@@ -1,5 +1,5 @@
 const {timingSafeEqual}=require('node:crypto')
-module.exports=async function administration({notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder}){
+module.exports=async function administration({branding,notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder}){
   await sql('ALTER TABLE cv_users ADD COLUMN IF NOT EXISTS access_policy jsonb')
   const reserved=(process.env.COMVAYU_ADMIN_USER||'').trim().toLowerCase()
   // This internal name cannot pass seller registration or seller login validation.
@@ -308,12 +308,13 @@ module.exports=async function administration({notifications,billing,sql,one,redi
       const events=await recentEvents()
       const db=await one('SELECT pg_database_size(current_database()) AS bytes')
       const writable=await require('node:fs/promises').access(folder,2).then(()=>true,()=>false)
-      return send({me,settings:await settings(),backup:backupHealth,enabled,ai:ai.capabilities(),database:db.bytes,writable,redis:await redis.ping()==='PONG',
+      return send({me,domains:await branding.list(),settings:await settings(),backup:backupHealth,enabled,ai:ai.capabilities(),database:db.bytes,writable,redis:await redis.ping()==='PONG',
         users:users.rows.map(u=>({...profile(u),lastLogin:u.last_login,lastActivity:u.last_activity,generations:u.generations||0,generatedImages:u.generated_images||0,bytes:Number(u.bytes)})),events})
     }
     check(id===root,403,'Super Admin access required.')
     check(req.method==='POST',404,'Not found')
     const data=await body(req,4096)
+    if(endpoint==='POST /admin/api/domain')return send(await branding.review(id,data))
     if(endpoint==='POST /admin/api/billing'){
       check(typeof data?.target==='string'&&/^[1-9]\d{0,17}$/.test(data.target)&&data.target!==root,403,'Choose a seller.')
       const account=await one('SELECT id,name,access_policy FROM cv_users WHERE id=$1',data.target)

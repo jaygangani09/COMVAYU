@@ -154,6 +154,8 @@ function render(){
     el('content').innerHTML='<article><h2>Platform controls</h2><form id="prefs"><label>Administration brand<input name="brand" maxlength="50" required value="'+escapeText(s.brand)+'"></label>'+
       [['registration','Allow registration with invitations'],['polling','Allow marketplace imports'],['maintenance','Maintenance mode · pause seller access and imports']].map(([k,v])=>'<label><input type="checkbox" name="'+k+'" '+(s[k]?'checked':'')+'> '+v+'</label>').join('')+
       '<p>Maintenance keeps admin sign-in and health checks available. Tell users to save their changes before enabling it.</p><button class="primary">Save settings</button></form></article>'
+    el('content').insertAdjacentHTML('beforeend','<article><h2>Business domains</h2><p>Check the owner, DNS and Railway HTTPS configuration before approval. Disabling a domain invalidates its portal sessions.</p>'+
+      (state.domains.length?table(['Hostname','Business','Owner','Status','Decision'],state.domains.map((b,i)=>'<tr><td>'+escapeText(b.hostname)+'</td><td>'+escapeText(b.name)+'</td><td>'+escapeText(b.owner)+'</td><td>'+(b.active?'Active':b.approved?'DNS check overdue':b.verified?'Verified':'Waiting for TXT')+'</td><td>'+(b.verified?'<button data-domain="'+i+'">'+(b.approved?'Disable':'Approve')+'</button>':'—')+'</td></tr>').join('')):'<p>No custom domains requested.</p>')+'</article>')
     el('prefs').onsubmit=async e=>{
       e.preventDefault()
       const f=new FormData(e.target)
@@ -225,6 +227,11 @@ async function showBilling(u){
 }
 el('popup').onclose=()=>el('popup').replaceChildren()
 el('content').onclick=e=>{
+  if(e.target.dataset.domain!==undefined){
+    const b=state.domains[e.target.dataset.domain]
+    if(!confirm((b.approved?'Disable ':'Approve ')+b.hostname+' for '+b.name+'?'))return
+    return api('api/domain',{id:b.id,hostname:b.hostname,approve:!b.approved}).then(loadState).catch(error)
+  }
   const {user,action}=e.target.dataset
   if(action==='billing')return showBilling(state.users.find(x=>x.id===user)).catch(error)
   if(action)return accountAction(state.users.find(x=>x.id===user),action).catch(error)

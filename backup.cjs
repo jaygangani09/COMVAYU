@@ -89,6 +89,7 @@ async function restore(pool,folder,store,prefix){
     }
     if(ids.size)throw Error('Missing images')
     for(const t of ['cv_users','cv_businesses','cv_members','cv_api_keys','cv_subscriptions','cv_payments','cv_notifications','cv_audit'])await client.query("SELECT setval(pg_get_serial_sequence('"+t+"','id'),coalesce(max(id),0)+1,false) FROM "+t)
+    await client.query('UPDATE cv_businesses SET approved=false,verified=NULL')
     await client.query('UPDATE cv_api_keys SET revoked=now() WHERE revoked IS NULL')
     await client.query('UPDATE cv_notifications SET delivery=NULL')
     await client.query('UPDATE cv_users SET session_version=session_version+1')

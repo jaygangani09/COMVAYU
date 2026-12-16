@@ -10,6 +10,7 @@
 !markets.cjs
 
 !inventory.js
+!branding.cjs
 !integrations.cjs
 !sheets.gs
 !openapi.json

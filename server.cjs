@@ -58,7 +58,7 @@ async function body(req, limit, binary=false) {
 }
 const {Pool}=require('pg')
 const {createClient}=require('redis')
-async function createApp(folder,invite,secure=true){
+async function createApp(folder,invite,secure=true,lookup){
   if(!process.env.DATABASE_URL || !process.env.REDIS_URL)throw Error('DATABASE_URL and REDIS_URL required')
   fs.mkdirSync(folder,{recursive:true})
   const pool=new Pool({connectionString:process.env.DATABASE_URL,max:6,connectionTimeoutMillis:5000,statement_timeout:10000})
@@ -218,7 +218,7 @@ async function createApp(folder,invite,secure=true){
     return state
   }
 
-  const session=digest=>'cv:session:'+digest.toString('hex')
+  const mainSession=digest=>'cv:session:'+digest.toString('hex')
 
   const read=f=>fs.readFileSync(path.join(__dirname,f),'utf8')
   const purchasesScript=read('purchases.js')
@@ -257,7 +257,8 @@ async function createApp(folder,invite,secure=true){
 
   const notifications=await require('./notifications.cjs')({sql,one,redis,check,body,locked})
   const billing=await require('./billing.cjs')({notifications,sql,one,redis,locked,check,body})
-  const administration=await require('./admin.cjs')({notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
+  const branding=await require('./branding.cjs')({sql,one,check,body,token,redis,hash,audit,lookup})
+  const administration=await require('./admin.cjs')({branding,notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
   const teams=await require('./teams.cjs')({notifications,billing,sql,one,token,check,body,locked,root:administration.root})
   const integrations=await require('./integrations.cjs')({sql,one,redis,check,body,token,hash,locked,teams,valid,notifications,administration})
   const sheets=read('sheets.gs'),apiSpec=JSON.parse(read('openapi.json'))
@@ -276,6 +277,26 @@ async function createApp(folder,invite,secure=true){
     }
     try{
       const route=req.method+' '+req.url
+      const host=(req.headers.host||'').toLowerCase().replace(/:\d+$/,'')
+      const portal=route==='GET /health'?null:await branding.resolve(host)
+      const session=portal?digest=>'cv:portal-session:'+portal.challenge+':'+digest.toString('hex'):mainSession
+      if(portal){
+        const t=portal.branding||{name:portal.name,color:'#6544e9'}
+        if(route==='GET /manifest.webmanifest'){
+          const manifest=JSON.parse(publicAssets.get(route)[0].toString())
+          manifest.name=manifest.short_name=t.name
+          manifest.description=t.tagline||t.name
+          manifest.theme_color=t.color
+          if(t.logo)manifest.icons=manifest.icons.slice(0,1)
+          return send(JSON.stringify(manifest),'application/manifest+json')
+        }
+        if(/^GET \/icon-(180|192|512)\.png$/.test(route)){
+          if(t.logo)return send(Buffer.from(t.logo.split(',')[1],'base64'),'image/png')
+          return send(...publicAssets.get(route))
+        }
+        const allowed=['GET /','GET /index.html','POST /api/portal','POST /api/logout','GET /api/workspace','PUT /api/workspace','GET /api/ai','POST /api/ai','GET /api/images','POST /api/images']
+        check(allowed.includes(route)||/^GET \/(analytics|finance|campaigns|inventory|purchases|cloud)\.js$/.test(route)||/^(GET|DELETE) \/api\/images\/[a-f0-9]{64}(\?business=\d+)?$/.test(route),404,'Unavailable on this domain.')
+      }
       if(route==='GET /api/v1/openapi.json')return send(apiSpec)
       if(route==='GET /api/v1/sheets.gs'){
         res.setHeader('Content-Disposition','attachment; filename="COMVAYU.gs"')
@@ -323,6 +344,13 @@ async function createApp(folder,invite,secure=true){
         }
         check(false,503,'Maintenance in progress. Please try later.')
       }
+      if(portal&&route==='POST /api/portal'){
+        const value=await branding.redeem(portal,req,teams)
+        const key=token()
+        await redis.set(session(hash(key)),value,{EX:lifetime})
+        cookie(key,lifetime)
+        return send({ok:true})
+      }
       if(route==='GET /activate')return send(activation,'text/html; charset=utf-8')
       if(route==='POST /api/activate'||route==='POST /api/signup'||route==='POST /api/login'){
         const signup=route.endsWith('signup')
@@ -358,7 +386,15 @@ async function createApp(folder,invite,secure=true){
       const [owner,version='0']=(await redis.get(session(sid))||'').split(':')
       let user=owner && await one('SELECT id,name,revision,access_policy FROM cv_users WHERE id=$1 AND session_version=$2',owner,version)
       check(!user?.access_policy?.suspended,403,'Account suspended.')
-      if(route==='GET /'||route==='GET /index.html')return send(user?dashboard:login,'text/html; charset=utf-8')
+      if(portal&&user)await teams.resolve(user,portal.id)
+      if(route==='GET /'||route==='GET /index.html'){
+        let html=user?dashboard:login
+        if(portal){
+          html=user?dashboard.replace('window.requireCloud=true','window.portalId="'+portal.id+'";window.requireCloud=true'):branding.login(portal,login)
+          html=html.replace('<script defer src="/app-install.js"></script>','')
+        }
+        return send(html,'text/html; charset=utf-8')
+      }
       check(user,401,'Session expired. Sign in again.')
       if(route==='POST /api/notifications'||(req.method==='GET'&&/^\/api\/notifications(?:\/count|\?before=[1-9]\d{0,17})?$/.test(req.url)))return send(await notifications.inbox(user,req))
       if(route==='GET /api/activity'){
@@ -389,13 +425,15 @@ async function createApp(folder,invite,secure=true){
         return send({ok:true})
       }
 
+      if(route==='GET /api/branding'||route==='POST /api/branding')return send(await branding.manage(user,req,teams,version))
       if(route==='GET /api/integrations'||route==='POST /api/integrations')return send(await integrations.manage(user,req))
       if(route==='GET /api/billing')return send(await billing.summary(user.id))
       if(route==='POST /api/billing')return send(await billing.manage(user.id,await body(req,2048)||{}))
       if(route==='GET /api/businesses'||route==='POST /api/businesses')return send(await teams.manage(user,req))
       const actor=user
       const image=req.url.match(/^\/api\/images\/([a-f0-9]{64})(?:\?business=([1-9]\d{0,17}))?$/)
-      const selection=image?.[2]||req.headers['x-business']
+      if(portal)check([image?.[2],req.headers['x-business']].every(x=>x===undefined||x===portal.id),403,'Business mismatch.')
+      const selection=portal?.id||image?.[2]||req.headers['x-business']
       const business=selection?await teams.resolve(actor,selection,req.method!=='GET'):null
       if(business)user={id:business.owner,name:business.username,access_policy:business.access_policy,revision:business.revision}
       const extra=business&&!business.original?business.id:null
@@ -429,7 +467,7 @@ async function createApp(folder,invite,secure=true){
       if(route==='GET /cloud.js')return send(client,'text/javascript; charset=utf-8')
       if(route==='GET /api/workspace'){
         const state=extra?await one('SELECT revision,workspace AS data FROM cv_businesses WHERE id=$1',extra):await workspace(user)
-        return send({...state,name:actor.name,business:business?{id:business.id,name:business.name,role:business.role,owner:business.username}:null})
+        return send({...state,...await branding.view(actor,business),name:actor.name,business:business?{id:business.id,name:business.name,role:business.role,owner:business.username}:null})
       }
       if(route==='PUT /api/workspace'){
         const payload=await body(req,4*MB)
@@ -513,6 +551,7 @@ async function createApp(folder,invite,secure=true){
     jobs.push(setInterval(run,interval))
     server.once('listening',run)
   }
+  schedule(branding.refresh,3600000)
   schedule(notifications.remind,3600000)
   schedule(notifications.deliver,30000)
   server.once('close',()=>jobs.forEach(clearInterval))
