@@ -83,5 +83,5 @@ module.exports=async function teams({notifications,billing,sql,one,token,check,b
     check(!write||b.role!=='Viewer',403,'Viewers have read-only access.')
     return b
   }
-  return {manage,resolve}
+  return {manage,resolve,list}
 }

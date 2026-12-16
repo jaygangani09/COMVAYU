@@ -259,6 +259,8 @@ async function createApp(folder,invite,secure=true){
   const billing=await require('./billing.cjs')({notifications,sql,one,redis,locked,check,body})
   const administration=await require('./admin.cjs')({notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
   const teams=await require('./teams.cjs')({notifications,billing,sql,one,token,check,body,locked,root:administration.root})
+  const integrations=await require('./integrations.cjs')({sql,one,redis,check,body,token,hash,locked,teams,valid,notifications,administration})
+  const sheets=read('sheets.gs'),apiSpec=JSON.parse(read('openapi.json'))
   const server=http.createServer(async(req,res)=>{
     if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000')
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()')
@@ -274,6 +276,12 @@ async function createApp(folder,invite,secure=true){
     }
     try{
       const route=req.method+' '+req.url
+      if(route==='GET /api/v1/openapi.json')return send(apiSpec)
+      if(route==='GET /api/v1/sheets.gs'){
+        res.setHeader('Content-Disposition','attachment; filename="COMVAYU.gs"')
+        return send(sheets,'text/plain; charset=utf-8')
+      }
+      if(req.url.startsWith('/api/v1/'))return send(await integrations.route(req,res))
       if(publicAssets.has(route))return send(...publicAssets.get(route))
       const sid=hash(req.headers.cookie?.match(/(?:^|; *)cv_session=([a-f0-9]{64})(?:;|$)/)?.[1]||'')
       const cookie=(v,age)=>res.setHeader('Set-Cookie','cv_session='+v+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''))
@@ -381,6 +389,7 @@ async function createApp(folder,invite,secure=true){
         return send({ok:true})
       }
 
+      if(route==='GET /api/integrations'||route==='POST /api/integrations')return send(await integrations.manage(user,req))
       if(route==='GET /api/billing')return send(await billing.summary(user.id))
       if(route==='POST /api/billing')return send(await billing.manage(user.id,await body(req,2048)||{}))
       if(route==='GET /api/businesses'||route==='POST /api/businesses')return send(await teams.manage(user,req))

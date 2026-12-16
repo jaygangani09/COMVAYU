@@ -250,6 +250,8 @@ test('private cloud storage survives restart and separates accounts',async t=>{
  await call('/api/workspace',401,third)
  await call('/api/login',401,'','POST',login)
  const fresh=(await call('/api/login',200,'','POST',{...login,password:next})).headers.get('set-cookie').split(';')[0]
+ const recoveryKey=await (await call('/api/integrations',200,fresh,'POST',{action:'create',label:'Restore test',permissions:['inventory:read'],days:7})).json()
+ assert.ok(recoveryKey.secret)
  const upload=await (await call('/api/images',200,fresh,'POST',png,{'If-Match':synced.revision})).json()
  const {Pool}=require('pg')
  const backup=require('./backup.cjs')
@@ -300,6 +302,8 @@ test('private cloud storage survives restart and separates accounts',async t=>{
    await backup.restore(destination,target,adapter,prefix)
    const recovered=(await destination.query('SELECT workspace FROM cv_users WHERE name=$1',[login.name])).rows[0]
    assert.deepEqual(recovered.workspace,synced.data)
+   assert.equal((await destination.query('SELECT id FROM cv_api_keys WHERE revoked IS NULL')).rowCount,0)
+   assert.ok((await destination.query('SELECT id FROM cv_api_keys WHERE revoked IS NOT NULL')).rowCount)
    assert.ok((await destination.query('SELECT id FROM cv_notifications')).rowCount>0)
    assert.equal((await destination.query("SELECT count(*) AS n FROM cv_payments WHERE payment='pay_mock'")).rows[0].n,'1')
    assert.deepEqual((await destination.query('SELECT workspace FROM cv_businesses WHERE id=$1',[business])).rows[0].workspace,teamData)

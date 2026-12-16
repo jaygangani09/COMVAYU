@@ -59,7 +59,7 @@ const cloud={
   },
   account(){
     if(this.failed)return this.recover()
-    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+(matchMedia('(display-mode: standalone)').matches||navigator.standalone?'':'<button type="button" data-install>Install COMVAYU</button><br>')+button('Billing and usage','cloud.billing()')+'<br>'+button('Businesses and team','cloud.teams()')+'<br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+(this.viewer?'':'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p>')+'<br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Security and activity','cloud.security()')+'<br>'+button('Sign out','cloud.logout()'))
+    show('Workspace settings','<p>Signed in as <b>'+E(this.name)+'</b>. Images are private and stored separately from exported records.</p><br>'+(matchMedia('(display-mode: standalone)').matches||navigator.standalone?'':'<button type="button" data-install>Install COMVAYU</button><br>')+(this.business.role==='Owner'?button('API and integrations','cloud.integrations()')+'<br>':'')+button('Billing and usage','cloud.billing()')+'<br>'+button('Businesses and team','cloud.teams()')+'<br>'+button('Export records as JSON',"download('COMVAYU.json',JSON.stringify(d))")+(this.viewer?'':'<br>'+button('Import records from this browser','cloud.importLocal()')+'<p>Import is available in an empty workspace. It leaves the original browser copy intact.</p>')+'<br>'+button('Manage uploaded images','cloud.images()')+'<br>'+button('Security and activity','cloud.security()')+'<br>'+button('Sign out','cloud.logout()'))
   },
   async security(){
     await this.queue
@@ -576,6 +576,57 @@ cloud.inbox=async function(cursor='',mode='history',notice=''){
       e.preventDefault()
       const f=new FormData(e.target)
       post({action:e.target.dataset.type,...Object.fromEntries(f),topics:f.getAll('topics')})
+    }
+  }catch(e){alert(e.message)}
+}
+
+cloud.integrations=async function(){
+  await this.queue
+  if(this.failed)return this.recover()
+  try{
+    const {business,keys,scopes}=await this.request('/api/integrations')
+    const labels=['Read products','Read stock balances','Read order lines','Import new order lines']
+    const when=s=>s?new Date(s).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'})+' IST':'Never'
+    const listed=keys.map((key,i)=>'<div style="border-bottom:1px solid #e6e7ef;padding:12px 0;overflow-wrap:anywhere"><div class="row wrap"><b>'+E(key.label)+' · …'+E(key.suffix)+'</b><button data-revoke="'+i+'">Revoke</button></div><small>'+E(key.scopes.join(', '))+'<br>Expires '+when(key.expires)+'<br>Last used · '+when(key.last_used)+'</small></div>').join('')
+    show('API and integrations','<div id="apiPanel"><p>Business · <b>'+E(business)+'</b></p><p>Each key grants access to this business only. Use a separate key for each integration.</p>'+
+      '<details class="note"><summary>Connect Google Sheets, Make or Zapier</summary><p>For Google Sheets, create a read-only key. Paste the <a href="/api/v1/sheets.gs" download>Sheets connector</a> into Extensions → Apps Script in a private spreadsheet. Save and reload. Use the COMVAYU menu to connect and refresh data.</p>'+
+      '<p>For an HTTP integration, use GET with products, inventory or orders under <code>'+E(location.origin)+'/api/v1/</code>. Set the Authorization header to Bearer followed by a space and your key. Use the integration’s secret store.</p>'+
+      '<a href="/api/v1/openapi.json" target="_blank" rel="noopener">Open API specification</a></details>'+
+      '<h3>Active keys · '+keys.length+' / 10</h3>'+(listed||'<p>No active keys.</p>')+
+      '<form id="createKey"><label>Key name<input name="label" placeholder="Example · Stock spreadsheet" required maxlength="60" autocomplete="off"></label>'+
+      '<label>Expires after<select name="days"><option value="7">7 days</option><option selected value="30">30 days</option><option value="90">90 days</option></select></label>'+
+      scopes.map((s,i)=>'<label class="flex"><input type="checkbox" name="permissions" style="width:auto" value="'+s+'">'+labels[i]+'</label>').join('')+
+      '<button class="primary">Create API key</button></form><p role="alert"></p></div>')
+    const box=document.getElementById('apiPanel')
+    const run=async payload=>{
+      if(box.inert)return
+      box.inert=true
+      try{
+        const result=await this.request('/api/integrations',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+        if(!box.isConnected||!modal.open)return
+        if(!result.secret)return this.integrations()
+        box.innerHTML='<p>Save this key now. It will only be shown once. Anyone with the key can use the selected permissions.</p><label>New API key<textarea readonly autocomplete="off"></textarea></label><div class="row"><button id="copySecret">Copy key</button><button class="primary" id="keyDone">Done</button></div>'
+        const field=box.querySelector('textarea')
+        field.value=result.secret
+        modal.addEventListener('close',()=>{field.value=''},{once:true})
+        document.getElementById('copySecret').onclick=async event=>{
+          const button=event.currentTarget
+          try{await navigator.clipboard.writeText(field.value);button.textContent='Copied'}catch{field.select();button.textContent='Copy manually'}
+        }
+        document.getElementById('keyDone').onclick=()=>{field.value='';this.integrations()}
+      }catch(err){box.querySelector('[role=alert]').textContent=err.message}
+      finally{box.inert=false}
+    }
+    box.onclick=e=>{
+      const key=keys[e.target.dataset.revoke]
+      if(key&&confirm('Revoke '+key.label+' immediately?'))run({action:'revoke',id:key.id})
+    }
+    box.onsubmit=e=>{
+      e.preventDefault()
+      const form=new FormData(e.target)
+      const permissions=form.getAll('permissions')
+      if(permissions.includes('orders:import')&&!confirm('Allow this integration to add orders to '+business+'?'))return
+      run({action:'create',label:form.get('label'),days:Number(form.get('days')),permissions})
     }
   }catch(e){alert(e.message)}
 }

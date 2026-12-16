@@ -10,6 +10,9 @@
 !markets.cjs
 
 !inventory.js
+!integrations.cjs
+!sheets.gs
+!openapi.json
 !analytics.js
 !pwa/
 !pwa/**
