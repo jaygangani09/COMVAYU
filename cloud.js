@@ -181,7 +181,7 @@ cloud.assistant=async function(n,id){
       info=blocked?'Enter price, cost and fees in INR first. Use 0 for no fees.':pricePlan(r,id)
     }
     input.value=(image&&r.Prompt?r.Prompt:info).trim().slice(0,2600)
-    note.textContent=image?(settings.image?(settings.imageQuote?.provider||'Cloudflare Workers AI')+' · '+(settings.globalAI?'Included on Free at ₹0.':'Usage charges may apply.')+' Only the text below is sent. Review the concept for accuracy before use.':'Image generation is unavailable. Contact your administrator.'):('AI · '+settings.model+' · Verify facts and marketplace requirements before saving.')
+    note.textContent=image?(settings.image?(settings.imageQuote?.provider||'Cloudflare Workers AI')+' · '+(settings.globalAI?'Included on Free.':'Usage charges may apply.')+' Only the text below is sent. Review the concept for accuracy before use.':'Image generation is unavailable. Contact your administrator.'):('AI · '+settings.model+' · Verify facts and marketplace requirements before saving.')
     run.disabled=image?!settings.image:!settings.text
     if(task==='competitor'&&!peers.length){note.textContent='Save this product and add a linked competitor first.';run.disabled=true}
     if(task==='pricing'){
@@ -266,7 +266,7 @@ cloud.assistant=async function(n,id){
 function consentAI(quote,image,globalAI=false){
   if(quote===false){alert('This AI service is inactive.');return false}
   if(quote)return confirm('Send this request and any attached photo to '+quote.provider+'? Successful result fee: ₹'+(quote.paise/100).toFixed(2)+' for the seller. Provider charges may also apply.')
-  if(globalAI)return !image||confirm('Generate one image with Cloudflare? Included on Free at ₹0.')
+  if(globalAI)return !image||confirm('Generate one image with Cloudflare? Included on Free.')
   return !image||confirm('Generate one image with Cloudflare? Usage charges may apply.')
 }
 cloud.openStudio=function(batch=false){
@@ -429,7 +429,7 @@ cloud.openStudio=function(batch=false){
     send.disabled=loading||unavailable||!count.checkValidity()||n>left
     send.textContent='Generate images'
     const analysis=offer.textQuote?.paise??0,images=q?.paise??0
-    summary.textContent=unavailable?'Photo analysis and image creation must both be enabled.':left+' images remaining today · 1 photo analysis + '+(Number.isInteger(n)?n:0)+' images · '+(offer.globalAI?'Included at ₹0':'₹'+(analysis/100).toFixed(2)+' analysis + ₹'+(images/100).toFixed(2)+' per image · ₹'+((analysis+images*(count.checkValidity()?n:0))/100).toFixed(2)+' if all succeed')+(n>left?' · Reduce the count to continue.':'')
+    summary.textContent=unavailable?'Photo analysis and image creation must both be enabled.':left+' images remaining today · 1 photo analysis + '+(Number.isInteger(n)?n:0)+' images'+(analysis?' · ₹'+(analysis/100).toFixed(2)+' analysis':'')+(images?' · ₹'+(images/100).toFixed(2)+' per image':'')+(analysis||images?' · ₹'+((analysis+images*(count.checkValidity()?n:0))/100).toFixed(2)+' if all succeed':'')+(n>left?' · Reduce the count to continue.':'')
   }
   const loadDirect=async()=>{
     const key=++version
@@ -466,13 +466,21 @@ cloud.openStudio=function(batch=false){
       const {shots}=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
         task:'prepareImages',photo:reference,count:n,imageRate:quote?.paise??0,confirmed:true,...offer.textQuote
       })})
+      const rejected=[]
       if(shots?.length!==n)throw Error('Could not prepare your images.')
       for(let i=0;i<n;i++){
         if(!form.isConnected||!modal.open)return
         status.textContent=send.textContent='Generating '+(i+1)+' of '+n+'…'
-        const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
-          task:'image',photo:reference,shot:shots[i],confirmed:true,...quote
-        })})
+        let response
+        try{
+          response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
+            task:'image',photo:reference,shot:shots[i],confirmed:true,...quote
+          })})
+        }catch(err){
+          if(err.status!==422)throw err
+          rejected.push({index:i+1,message:err.message})
+          continue
+        }
         if(!response.image)throw Error('No image returned.')
         const card=document.createElement('article')
         result.append(card)
@@ -480,7 +488,7 @@ cloud.openStudio=function(batch=false){
         done++
         offer.remainingImages--
       }
-      status.textContent=done+' images ready. Download or save your favorites.'
+      status.textContent=rejected.length?done+' of '+n+' ready. Image(s) '+rejected.map(r=>r.index).join(', ')+' declined. '+rejected[0].message+' Try a different product photo or review instructions under Write a photo prompt.':done+' images ready. Download or save your favorites.'
     }catch(err){status.textContent=done+' of '+n+' ready. '+err.message}
     finally{status.classList.remove('working');lock(false);directPrice();status.scrollIntoView({block:'nearest'})}
   }
@@ -512,7 +520,7 @@ cloud.openStudio=function(batch=false){
     const updatePrice=()=>{
       const n=cards.filter(c=>c.pick.checked&&!c.done).length
       const quote=previewSettings?.imageQuote
-      price.textContent=!previewSettings?'Checking availability…':previewSettings.image===false||quote===false?'Image creation is unavailable.':n+' selected · '+(quote?.provider||'Cloudflare')+(quote?' · ₹'+(quote.paise*n/100).toFixed(2)+' if all succeed':previewSettings.globalAI?' · Included at ₹0':' · Provider charges may apply')
+      price.textContent=!previewSettings?'Checking availability…':previewSettings.image===false||quote===false?'Image creation is unavailable.':n+' selected · '+(quote?.provider||'Cloudflare')+(quote?.paise&&n?' · ₹'+(quote.paise*n/100).toFixed(2)+' if all succeed':'')
       const remaining=previewSettings?.remainingImages
       if(Number.isInteger(remaining)){
         price.textContent+=' · '+remaining+' remaining today'
@@ -727,7 +735,7 @@ cloud.billing=async function(cycle='monthly'){
       metrics+'<p>Seats include pending invites per business. Account restrictions may lower AI limits.</p><hr>'+
       '<label>Billing cycle<select id="cycle" aria-label="Billing cycle"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>'+offers+
       (data.customerMode?'<h3>Customer payment link · '+E(data.customerMode)+'</h3><label>Amount in INR<input id="linkAmount" type="number" min="1" step="0.01"></label><button data-link>Create link</button><p id="linkResult" style="overflow-wrap:anywhere"></p>':'')+
-      '<h3>AI usage this month · IST</h3><p>'+(plan==='Free'?'Global AI is included at ₹0. Earlier paid usage may appear below.':'Recorded for manual billing. No automatic debit.')+'</p>'+data.usageAI.map(r=>'<p>'+E(r.kind)+' · '+E(r.provider)+' × '+r.count+' · '+money(Number(r.total))+'</p>').join('')+
+      '<h3>AI usage this month · IST</h3><p>'+(plan==='Free'?'Earlier paid usage may appear below.':'Recorded for manual billing. No automatic debit.')+'</p>'+data.usageAI.map(r=>'<p>'+E(r.kind)+' · '+E(r.provider)+' × '+r.count+' · '+money(Number(r.total))+'</p>').join('')+
       '<h3>Invoices and payments</h3>'+(payments||'<p>No payments recorded.</p>')+
       '<h3>Subscription history</h3>'+data.history.map(h=>'<p>'+date(h.created)+' · '+E(h.plan)+' · '+E(h.cycle)+' · '+E(h.status)+'</p>').join('')+
       '<p role="alert"></p><button data-refresh>Refresh billing</button></div>')

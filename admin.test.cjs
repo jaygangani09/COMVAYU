@@ -133,6 +133,18 @@ test('admin separation, account permissions, invitations, maintenance and browse
     const config=(name,action,values)=>call(path,200,admin,{target,name,action,values})
     const revision=(await (await call('/api/workspace',200,sc)).json()).revision
     const generate=(task,quote)=>fetch(url+'/api/ai',{method:'POST',headers:{cookie:sc,'X-Comvayu':'1','If-Match':revision},body:JSON.stringify({task,input:'cup',confirmed:true,...quote})})
+    Object.assign(process.env,{OLLAMA_URL:'http://global-ai.invalid',CLOUDFLARE_ACCOUNT_ID:'b'.repeat(32),CLOUDFLARE_API_TOKEN:'global-token'})
+    const defaults=async()=>{const opts=await (await call('/api/ai',200,sc)).json()
+      assert.ok(opts.text&&opts.image&&opts.analysis&&!opts.textQuote&&!opts.imageQuote)
+    }
+    await defaults()
+    await config('AIText','save',{Provider:'OpenAI',Key:'example-test-key',Rate:'1'})
+    await config('AIText','global')
+    await defaults()
+    await config('AIImage','save',{Provider:'OpenAI',Key:'example-test-key',Rate:'1'})
+    await config('AIImage','global')
+    await defaults()
+    await call(path,400,admin,{target,name:'Resend',action:'global'})
     for(const [name,task,Provider,Key] of [['AIText','listing','OpenAI','mock-text-credential'],['AIImage','image','Cloudflare','mock-image-credential'],['AIText','listing','Cloudflare','mock-text-credential'],['AIImage','image','OpenAI','mock-image-credential']]){
       await config(name,'save',{Provider,Account:'a'.repeat(32),Key,Rate:'1.25'})
       assert.equal((await generate(task,{})).status,403)

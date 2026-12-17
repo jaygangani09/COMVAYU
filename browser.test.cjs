@@ -37,7 +37,8 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
     return canvas.toDataURL().split(',')[1]
   }),'base64')
   let sent
-  let remaining=3
+  let remaining=4
+  let declineFirst=false
   const imagesSent=[]
   await p.route('**/api/ai',async route=>{
     if(route.request().method()==='GET')return route.fulfill({json:{text:true,image:true,analysis:true,model:'mock',globalAI:true,remainingImages:remaining}})
@@ -50,6 +51,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
     }
     if(sent.task==='photo'&&sent.input.startsWith('Test outage'))return route.fulfill({status:502,json:{error:'Temporary provider failure'}})
     if(sent.task==='image'){
+      if(declineFirst&&sent.shot==='first')return route.fulfill({status:422,json:{error:'Cloudflare 3030'}})
       if(sent.input==='Rejected example')return route.fulfill({status:422,json:{error:'Cloudflare rejected shot 3030'}})
       if(sent.shot)assert.ok(await p.locator('#studio output.working').isVisible())
       imagesSent.push(sent)
@@ -117,6 +119,13 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   assert.ok(imagesSent.every(s=>!s.input))
   assert.equal(await p.locator('#studio article textarea').count(),0)
   assert.ok(imagesSent.every(s=>s.task==='image'&&s.photo&&s.confirmed))
+  assert.ok(!(await p.locator('[data-direct]').innerText()).includes('₹0'))
+  declineFirst=true
+  await click('Generate images')
+  await p.getByText(/1 of 2 ready.*Cloudflare 3030/).waitFor()
+  assert.equal(imagesSent.at(-1).shot,'second')
+  declineFirst=false
+  remaining=3
   imagesSent.length=0
   await p.locator('#studio select').selectOption('photo')
   await field('How many images do you want?').fill('3')
@@ -127,7 +136,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await visible('Photo analysis failed. These are editable studio templates. Temporary provider failure')
   await field('Prompt 1').fill('Edited front view')
   await field('Prompt 2').fill('Rejected example')
-  await visible('3 selected · Cloudflare · Included at ₹0 · 3 remaining today')
+  await visible('3 selected · Cloudflare · 3 remaining today')
   await click('Generate selected images')
   await visible('2 of 3 ready. Review prompt 2. Only unfinished shots remain selected. Cloudflare rejected shot 3030')
   assert.equal(imagesSent.length,2)
@@ -148,7 +157,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   remaining=1
   await field('Instructions').fill('Fresh shots')
   await click('Analyze product & draft prompts')
-  await visible('1 selected · Cloudflare · Included at ₹0 · 1 remaining today')
+  await visible('1 selected · Cloudflare · 1 remaining today')
   assert.equal(await p.locator('#studio article input:checked').count(),1)
   await click('Generate selected images')
   await visible('Images ready. Download or save your favorites.')

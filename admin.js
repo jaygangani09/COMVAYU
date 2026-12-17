@@ -142,10 +142,11 @@ async function sellerServices(u,change={action:'summary'}){
   const bill=await api('api/billing',{target:u.id,action:'summary'})
   const pop=el('popup')
   const title=name=>serviceInfo[name][0]
-  pop.innerHTML='<h2>'+escapeText(u.name)+' · Services</h2><p>'+bill.plan+' · '+bill.limits.text+' text/hour · '+bill.limits.images+' images/day</p>'+(bill.plan==='Free'?'<p>Free uses global AI at ₹0. Active custom keys and rates apply only on paid plans. Inactive services stay blocked.</p>':'')+'<p>Saving replaces this seller’s settings and pauses the service. Unconfigured services follow platform defaults.</p>'+
+  pop.innerHTML='<h2>'+escapeText(u.name)+' · Services</h2><p>'+bill.plan+' · '+bill.limits.text+' text/hour · '+bill.limits.images+' images/day</p>'+(bill.plan==='Free'?'<p>Free uses global AI. Active custom keys and rates apply only on paid plans. Inactive services stay blocked.</p>':'')+'<p>Saving replaces this seller’s settings and pauses the service. Unconfigured services follow platform defaults.</p>'+
     (!data.ready?'<p>Set COMVAYU_SELLER_KEY in Railway to enable configuration.</p>':'')+
     data.items.map(({name,saved,active,master,info})=>'<div class="row line"><div style="flex:1"><b>'+title(name)+'</b><br><small>'+
-      (info?escapeText(info)+' · ':'')+(!saved?'Use default':active?'Active':'Inactive')+(master?'':' · Master off')+'</small></div>'+
+      (info?escapeText(info)+' · ':'')+(!saved?(name.startsWith('AI')?'Global default':'Use default'):active?'Active':'Inactive')+(master?'':' · Master off')+'</small></div>'+
+      (saved&&name.startsWith('AI')?'<button data-global="'+name+'">Use global default</button>':'')+
       '<button data-edit="'+name+'" '+(!data.ready?'disabled':'')+'>⚙ Configure</button>'+
       '<button data-toggle="'+name+'" '+(!saved||!active&&(!master||!data.ready)?'disabled':'')+'>'+(active?'Deactivate':'Activate')+'</button></div>').join('')+
     '<p>Enable master switches under Settings → External services.</p><p role="alert"></p><button id="done">Close</button>'
@@ -153,6 +154,13 @@ async function sellerServices(u,change={action:'summary'}){
   if(!pop.open)pop.showModal()
   for(const item of data.items){
     const {name,fields,active}=item
+    const reset=pop.querySelector('[data-global="'+name+'"]')
+    if(reset)reset.onclick=async()=>{
+      if(!confirm('Remove this seller’s saved '+title(name)+' key and rate and switch to the global default?'))return
+      reset.disabled=true
+      try{await sellerServices(u,{name,action:'global'})}
+      catch(err){pop.querySelector('[role=alert]').textContent=err.message;reset.disabled=false}
+    }
     pop.querySelector('[data-toggle="'+name+'"]').onclick=async e=>{
       e.target.disabled=true
       try{await sellerServices(u,{name,action:active?'deactivate':'activate'})}

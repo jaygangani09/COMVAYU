@@ -39,9 +39,11 @@ module.exports=async({sql,check,locked,token})=>{
    const seller=profile((await q('SELECT id,access_policy FROM cv_users WHERE id=$1',target)).rows[0])
    check(seller.role==='Seller'&&!seller.pending&&!seller.review&&!seller.archived,403,'Choose a seller.')
    if(action!=='summary'){
-    check(Object.hasOwn(fields,name)&&['save','activate','deactivate'].includes(action),400,'Invalid service action.')
+    check(Object.hasOwn(fields,name)&&(['save','activate','deactivate'].includes(action)||action==='global'&&fields[name]===aiFields),400,'Invalid service action.')
     if(action!=='deactivate')check(key,503,'Seller encryption key unavailable.')
-    if(action==='save'){
+    if(action==='global'){
+     await q('DELETE FROM cv_seller_services WHERE owner=$1 AND service=$2',target,name)
+    }else if(action==='save'){
      const clean={}
      for(const k of fields[name]){
       if(k==='Account'&&values?.Provider==='OpenAI')continue
