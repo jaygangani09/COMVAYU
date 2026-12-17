@@ -372,7 +372,7 @@ async function createApp(folder,invite,secure=true,lookup){
       if(req.url==='/admin'||req.url.startsWith('/admin/')||req.url==='/super-admin'||req.url.startsWith('/super-admin/'))return await administration.route(req,res,send)
       if(route==='GET /health'){
         await Promise.all([sql('SELECT 1'),redis.ping(),fs.promises.access(folder,fs.constants.W_OK)])
-        return send({ok:true})
+        return send({ok:true,studio:secure&&env.RAILWAY_SERVICE_ID?await redis.mGet(['cv:studio:check:photo','cv:studio:check:image']):undefined})
       }
       if(route==='POST /api/logout'){
         const ended=await redis.getDel(session(sid))
@@ -642,6 +642,28 @@ async function createApp(folder,invite,secure=true,lookup){
     backupTimer=setInterval(run,3600000)
   }
   server.on('close',()=>{clearInterval(cleanup);clearInterval(backupTimer);redis.destroy();pool.end()})
+  // Temporary synthetic check
+  if(require.main===module&&env.RAILWAY_SERVICE_ID==='16daf4ef-61b4-4299-8ed3-84dcb0f67812'&&env.RAILWAY_ENVIRONMENT_ID==='09bce1f0-244d-4ca6-a0a0-0a44339d2d59'){
+    server.once('listening',async()=>{
+      if(!await redis.set('cv:studio:probe1','1',{NX:true}))return
+      const photo='/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCACgAOADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooryb42f8AMD/7eP8A2nWVap7KDna9juy3BfXcVHD83LzX1tfZN+XY9Zor5Morh/tH+7+P/APqv9TP+n//AJL/APbH1nRXyZRR/aP938f+AH+pn/T/AP8AJf8A7Y+s6K+TKKP7R/u/j/wA/wBTP+n/AP5L/wDbH1nRXyZRR/aP938f+AH+pn/T/wD8l/8Atj6zor5Mr1r4J/8AMc/7d/8A2pWtHG+1moctr+Zw5lwz9SwssR7Xm5bactt2l3fc9ZoooruPlQooooAKKKKACioLy9tNOtXur65htrePG+aeQIi5OBkngckD8a8Z8TfH1YpzB4Z09JlRsNdXwIVwCR8qKQcH5SCSD1BUV34HLcTjpWoRvbd9F8yZTjHc9tor5H1H4leM9U8v7R4hvU8vO37Mwt85x18sLu6d845x1NUf+E08Vf8AQzaz/wCB8v8A8VX0MeDsS171SN/n/wAAx+sLsfY1FfImn/EXxjps7TQeI9QdmXYRcy+euMg/dk3AHjrjP513/hv4+3sLpD4k09LmEKF+0WY2S5AOSyE7WJOOhQDng8CubE8KY2lHmptT9NH+P+ZUa8Xue+UVR0nWdN12wW+0q9hu7dsfPE2dpwDtYdVbBGQcEZ5FXq+alGUJOMlZo2CiiipAK8m+Nn/MD/7eP/ades15N8bP+YH/ANvH/tOuXGfwJfL8z3OG/wDkaUv+3v8A0lnktFFFeGfqoUUUUAFFFFABRRRQAV618E/+Y5/27/8AtSvJa9a+Cf8AzHP+3f8A9qV04P8Ajx+f5Hh8Sf8AIrq/9u/+lI9Zooor3T8qCiiigArN1/XLLw3od1q+oM4tbZQzeWu5mJIAAHqSQOcDnkgc1pV8wfFnx03irxC1jZTP/ZFgxjjUSBknkBIMo28EEcLyeORjcRXrZNlkswxChtFayfl/m/8AgmdSfIrmN4z8f6z41uj9tl8rT0lMlvZR42RcYGTgF2x3Pq2AAcVytFFfq1ChToU1TpRtFdEcLbbuwooorUQUUUUAbPhvxTq/hTUkvdJu3iIYNJCWPlTAZ4dc4YYJ9xnIIPNfU3gzxnpvjXRhfWJ8uePC3NqzZeBz291ODhu/sQQPkCuq8AeM5/BXiSO9zNJp8vyXltGw/epzg4PG5Scjp3GQGNfP57k0MdRdSmv3i28/J/p5+RtSqOLs9j64opkM0VzBHPBKksMqh45I2DK6kZBBHBBHen1+XNW0Z2hXk3xs/wCYH/28f+069Zryb42f8wP/ALeP/adcuM/gS+X5nucN/wDI0pf9vf8ApLPJaKKK8M/VQooooAKKKKACiiigAr1r4J/8xz/t3/8AaleS1618E/8AmOf9u/8A7Urpwf8AHj8/yPD4k/5FdX/t3/0pHrNFFFe6flQUUUUAcx8RNYl0L4f6zfwb/OWDyo2jkKMjSMIw4I5BUtu/Dt1r5Er6N+P3/IiWP/YTj/8ARUtfOVfpHCVGMME6nWUn+H9P7zjrv3rBRRRX1JgFFFFABRRRQAUUUUAfT/wV1iXVfh3BFNvLWE72gd5CxdRh169AA4UDnhR9B6HXh37O/wDzMn/br/7Vr3GvyXPaMaOY1YR2vf70n+p30neCCvJvjZ/zA/8At4/9p16zXk3xs/5gf/bx/wC06+exn8CXy/M+g4b/AORpS/7e/wDSWeS0UUV4Z+qhRRRQAUUUUAFFFFABXrXwT/5jn/bv/wC1K8lr1r4J/wDMc/7d/wD2pXTg/wCPH5/keHxJ/wAiur/27/6Uj1miiivdPyoKKKKAPJ/j/DE3gvT5zEhmTUVRZCo3KrRyEgHqASq5HsPSvnWvrH4qaT/bHw41iNUhMtvELpGlH3PLO5ipwcMUDqP97HQmvk6v0rhOqp4Fw6xk/wAdTjrr3rhRRRX05gFFFFABRRRQAUUUUAe4/s7/APMyf9uv/tWvca8x+Bek/YfATX7pD5moXLyK6D5/LX5ArHHZlcgcj5vc16dX5Nn9WNXMqso97fckv0O+krQQV5N8bP8AmB/9vH/tOvWa8m+Nn/MD/wC3j/2nXzuM/gS+X5n0HDf/ACNKX/b3/pLPJaKKK8M/VQooooAKKKKACiiigAr1r4J/8xz/ALd//aleS1618E/+Y5/27/8AtSunB/x4/P8AI8PiT/kV1f8At3/0pHrNFFFe6flQUUUUAFfJ3xK8GP4M8USQRDOnXe6ezYK2FTcf3ZJzll4HU8FScZxX1jXP+MvCVl408PSaVeO8RDCWCZOsUgBAbHRhgkEHqCehwR7WR5p/Z+IvL4JaP9H8jOrDnR8e0Vq+IvDupeFtZm0vVIfLnj5Vl5SVD0dD3U4/mDgggZVfqlOpGpFTg7p7M4WrBRRRViCiiigArc8I+GLvxf4kttItW8vzMtLOULLDGOSxx+QzgEkDIzWdpmm3usalBp2nW73F3O2yOJOpP8gAMkk8AAk8V9TfDvwFB4F0Z4jL5+o3e1ruZSdmVzhUH90bjyeTkk44A8TO83hl9BqL/ePZfq/Jfi9O5rTpub8jqrKzg06wt7G1j8u3tolhiTJO1FAAGTyeB3qeiivyptt3Z3BXk3xs/wCYH/28f+069ZorGtT9rBwva53ZbjfqWKjiOXm5b6XtumvPufJlFfWdFcP9nf3vw/4J9V/rn/04/wDJv/tT5Mor6zoo/s7+9+H/AAQ/1z/6cf8Ak3/2p8mUV9Z0Uf2d/e/D/gh/rn/04/8AJv8A7U+TKK+s6KP7O/vfh/wQ/wBc/wDpx/5N/wDanyZXrXwT/wCY5/27/wDtSvWaK1o4L2U1PmvbyOHMuJvruFlh/ZcvNbXmvs0+y7BRRRXcfKhRRRQAUUUUAZuuaBpfiTTW0/V7NLq1LB9jEgqw6EMCCD1GQehI6E14P4m+BOuWE5k8PypqdqzYWKR1imjBJ67iFYABRkEEk/dAr6Kor08vzfFYB/uZadnqv69CJ04z3PivUdF1XR/L/tPTL2y83Pl/aYGj34xnG4DOMj8xVGvuKivpI8ZyS96jr/i/4DMfq/mfFGn6ZqGrTtBptjc3kyrvaO2haRguQM4UE4yRz713/hv4J+JtYdJNSCaRaMoffNh5SCCRiMHIIOAQxUjPcgivpiiubE8X4mpG1GCh57v9F+DHHDpbmH4Y8I6N4QsGtdItfL8zaZpnYtJMwGMsT+JwMAEnAGa3KKK+Vq1Z1ZudR3b6s3SS0QUUUVmMKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP/Z'
+      for(const task of ['photo','image']){
+        let code='starting'
+        const request=async(url,opts)=>{
+          const r=await fetch(url,opts)
+          const data=await r.clone().json().catch(()=>null)
+          const item=(data?.result||data)?.choices?.[0]
+          code=[r.status,Number(data?.errors?.[0]?.code)||0,data?.result?.image?.slice(0,4),item?.finish_reason==='length'?'length':null,!!item?.message?.content].join('-')
+          return r
+        }
+        try{
+          await ai.withPhoto(task,task==='photo'?'Write 3 short product photography prompts separated by ||':'Photograph these simple shapes on a white studio background',photo,request)
+          code='ok'
+        }catch(e){code+='-'+(['Invalid JPEG','Invalid image','Empty response'].includes(e.message)?e.message:e.name)}
+        await redis.set('cv:studio:check:'+task,code,{EX:1200})
+      }
+    })
+  }
   return server
 }
 module.exports={createApp}
