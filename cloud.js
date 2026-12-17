@@ -486,6 +486,7 @@ cloud.openStudio=function(batch=false){
         if(settings.image===false||quote===false)throw Error('Image creation is unavailable for this account.')
         if(selected.length>settings.remainingImages)throw Error('Select fewer images. Remaining today: '+settings.remainingImages)
         if(previous?.provider!==quote?.provider||previous?.paise!==quote?.paise||!form.isConnected||!modal.open)throw Error('Settings changed. Review the updated price and try again.')
+        const failed=[]
         for(const [i,c] of selected.entries()){
           if(!form.isConnected||!modal.open)return
           activeCard=c
@@ -493,7 +494,16 @@ cloud.openStudio=function(batch=false){
           c.out.scrollIntoView({block:'nearest'})
           create.textContent='Generating '+(i+1)+' of '+selected.length+'…'
           report(create.textContent)
-          const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({task:'image',input:c.field.value.trim().replace(/\s+/g,' '),photo:photo||undefined,confirmed:true,...quote})})
+          let response
+          try{
+            response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({task:'image',input:c.field.value.trim().replace(/\s+/g,' '),photo:photo||undefined,confirmed:true,...quote})})
+          }catch(err){
+            if(err.status!==422)throw err
+            c.out.textContent=err.message
+            failed.push(c)
+            activeCard=null
+            continue
+          }
           if(!response.image)throw Error('Image unavailable. Review your selection before retrying.')
           c.out.replaceChildren()
           showImage(c.out,response,c.index)
@@ -502,7 +512,9 @@ cloud.openStudio=function(batch=false){
           c.done=true
           if(Number.isInteger(settings.remainingImages))settings.remainingImages--
         }
-        report('Images ready. Download or save your favorites.')
+        if(failed.length){
+          report((selected.length-failed.length)+' of '+selected.length+' ready. Review prompt '+failed.map(c=>c.index).join(', ')+'. Only unfinished shots remain selected. '+failed[0].out.textContent)
+        }else report('Images ready. Download or save your favorites.')
       }catch(e){
         report(e.message||'Image request interrupted. Please retry.')
         if(activeCard)activeCard.out.textContent=e.message+' Completed images are preserved. Select this shot to retry.'

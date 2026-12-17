@@ -55,6 +55,15 @@ test('uploaded photos go to Workers AI with the selected task and no account fie
    return {ok:true,json:async()=>({result:{image:photo}})}
  })
  assert.equal(generated.image,photo)
+ let attempts=0
+ await withPhoto('image','Studio light',photo,async(url,opts)=>{
+   if(++attempts===1)return Response.json({errors:[{code:3030,message:'prompt is required'}]},{status:400})
+   const form=await new Response(opts.body,{headers:opts.headers}).formData()
+   assert.equal(form.get('prompt'),'Studio light')
+   assert.equal(Buffer.from(await form.get('input_image_0').arrayBuffer()).toString('base64'),photo)
+   return Response.json({result:{image:photo}})
+ })
+ assert.equal(attempts,2)
  const check=(ok,status)=>assert.ok(ok,String(status))
  await assert.rejects(assist(null,{},{task:'custom',input:'test',photo},check),/503/)
  await assert.rejects(assist(null,{},{task:'custom',input:'test',photo:'invalid',confirmed:true},check),/400/)

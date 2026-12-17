@@ -44,6 +44,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
     sent=route.request().postDataJSON()
     if(sent.task==='photo'&&sent.input.startsWith('Test outage'))return route.fulfill({status:502,json:{error:'Temporary provider failure'}})
     if(sent.task==='image'){
+      if(sent.input==='Rejected example')return route.fulfill({status:422,json:{error:'Cloudflare rejected shot 3030'}})
       imagesSent.push(sent)
       return route.fulfill({json:{image:fixture.toString('base64')}})
     }
@@ -108,7 +109,13 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await click('Analyze product & draft prompts')
   await visible('Photo analysis failed. These are editable studio templates. Temporary provider failure')
   await field('Prompt 1').fill('Edited front view')
+  await field('Prompt 2').fill('Rejected example')
   await visible('3 selected · Cloudflare · Included at ₹0 · 3 remaining today')
+  await click('Generate selected images')
+  await visible('2 of 3 ready. Review prompt 2. Only unfinished shots remain selected. Cloudflare rejected shot 3030')
+  assert.equal(imagesSent.length,2)
+  assert.equal(await p.locator('#studio article input:checked').count(),1)
+  await field('Prompt 2').fill('Blue cup')
   await click('Generate selected images')
   await visible('Images ready. Download or save your favorites.')
   assert.equal(imagesSent.length,3)

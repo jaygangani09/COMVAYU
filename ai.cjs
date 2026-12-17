@@ -40,13 +40,16 @@ async function rejection(res){
   const issue=data?.errors?.[0]||data?.error
   const message=String(issue?.message||'')
   const code=String(issue?.code||'')
+  const missing=/prompt (?:is )?(?:required|missing)|missing (?:field )?['"]?prompt/i.test(message)
   const detail=/quota|credits|billing|payment|neuron|free tier/i.test(message)?'Provider quota exhausted. Ask the administrator to check AI billing.':
-    /moderation|safety|content policy|unsafe/i.test(message)?'The provider declined this content. Review the image and instructions.':
+    /moderation|safety|content policy|unsafe|nsfw|flagged|filtered|sensitive content/i.test(message)?'The provider declined this content. Review the image and instructions.':
     /dimension|resolution|width|height|image size/i.test(message)?'The provider rejected the photo dimensions. Try a square photo.':
-    /prompt|maximum length|too long/i.test(message)?'The provider rejected the prompt. Try a shorter description.':
+    missing?'The provider could not read the prompt. Please retry this shot later.':
+    /prompt length|maximum length|maxlength|too long|too many tokens|exceeds.{0,24}(characters|tokens)/i.test(message)?'The provider rejected the prompt. Try a shorter description.':
     /permission|unauthorized|authentication/i.test(message)?'Ask the administrator to verify provider credentials.':
-    /model/i.test(message)?'The requested AI model is unavailable. Ask the administrator to check model access.':''
-  return Object.assign(Error('Provider rejected request'),{providerStatus:res.status,detail,code:/^[0-9]{1,9}$/.test(code)?code:''})
+    /model/i.test(message)?'The requested AI model is unavailable. Ask the administrator to check model access.':
+    code==='3030'?'The provider rejected this shot without a specific reason. Review the prompt and reference photo.':''
+  return Object.assign(Error('Provider rejected request'),{providerStatus:res.status,missing,detail,code:/^[0-9]{1,9}$/.test(code)?code:''})
 }
 function imageResult(data){
   const encoded=(data.result?.image??data.image)?.replace(/^data:image\/jpeg;base64,/, '')
@@ -77,8 +80,16 @@ async function withPhoto(task,input,photo,request=fetch,env=process.env){
       {role:'user',content:[{type:'text',text:photoTasks[task]+'\n'+input},{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+photo}}]}]
     })
   }
-  const res=await request(root+endpoint,options)
-  if(!res.ok)throw await rejection(res)
+  let res=await request(root+endpoint,options)
+  if(!res.ok){
+    const err=await rejection(res)
+    if(task!=='image'||res.status!==400||!err.missing||!err.detail.startsWith('The provider could not read'))throw err
+    // Retry only an explicitly missing multipart field, with the same prompt and image.
+    const encoded=new Response(options.body)
+    const bytes=Buffer.from(await encoded.arrayBuffer())
+    res=await request(root+endpoint,{...options,headers:{...headers,'Content-Type':encoded.headers.get('content-type')},body:bytes})
+    if(!res.ok)throw await rejection(res)
+  }
   const data=await res.json()
   if(task==='image')return imageResult(data)
   const answer=(data.result||data).choices?.[0]?.message?.content
@@ -194,7 +205,8 @@ async function assist(redis,user,payload,check,custom=null,admin=false){
     if(error.name==='TimeoutError')check(false,504,'The AI provider timed out. Please retry.')
     if(error.providerStatus){
       const label=custom?.Provider||((image||vision)?'Cloudflare':'Ollama')
-      check(false,502,label+' HTTP '+error.providerStatus+(error.code?' (code '+error.code+')':'')+'. '+(error.detail||'Request rejected.')+' No generation was counted.')
+      const rejectedShot=image&&label==='Cloudflare'&&error.providerStatus===400&&error.code==='3030'&&!/quota|credentials|model is unavailable|could not read/i.test(error.detail)
+      check(false,rejectedShot?422:502,label+' HTTP '+error.providerStatus+(error.code?' (code '+error.code+')':'')+'. '+(error.detail||'Request rejected.')+' No generation was counted.')
     }
     if(error.message==='Empty response')check(false,502,'Photo analysis returned no prompt. Try a smaller batch or enter your own prompt.')
     check(false,502,image?'The provider did not return a usable image. Retry this shot.':'The AI service did not return a usable response. Please retry.')
