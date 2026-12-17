@@ -292,7 +292,6 @@ cloud.openStudio=function(){
           <option value="custom">Ask a custom question</option>
         </select></label>
         <label>Instructions<textarea maxlength="2400" placeholder="Add marketplace, verified facts or a question"></textarea></label>
-        <small data-privacy></small>
         <button class="primary" type="submit" disabled>AI prompt</button>
       </div>
       <output role="status"></output>
@@ -317,7 +316,6 @@ cloud.openStudio=function(){
     options.hidden=false
     skip.hidden=!photo
     el('.pick b').textContent=photo?'Replace product image':'Upload product image'
-    el('[data-privacy]').textContent='AI prompt sends '+(photo?'a resized copy of this photo and your instructions':'your instructions')+' to the configured AI provider. Free includes global AI at ₹0. Nothing is saved to your catalog.'
     task.value=photo?'':'image'
     task.disabled=!photo
     task.onchange()
