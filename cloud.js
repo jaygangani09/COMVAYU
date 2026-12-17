@@ -430,7 +430,7 @@ cloud.openStudio=function(batch=false){
     send.textContent='Generate images'
     summary.textContent=unavailable?'Image creation is disabled.':left+' remaining today · '+(q?q.provider+' · ₹'+((Number.isInteger(n)&&n>0&&n<=6?n:0)*q.paise/100).toFixed(2)+' if all succeed':offer.globalAI?'Included at ₹0':'Provider charges may apply')+(n>left?' · Reduce the count to continue.':'')
   }
-  async function loadDirect(){
+  const loadDirect=async()=>{
     const key=++version
     offer=null
     send.disabled=true
