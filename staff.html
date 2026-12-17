@@ -2,7 +2,7 @@
 <title>Seller management · COMVAYU</title>
 <link rel="stylesheet" href="/admin/style.css">
 <header><div class="bar"><b class="logo"><svg width="25" height="23" viewBox="0 0 32 30" style="vertical-align:middle"><path fill="#af9aff" d="M1 8L16 1l15 7-15 7zM1 16l5-3 10 5 10-5 5 3-15 7zM1 24l5-3 10 5 10-5 5 3-15 7z"/></svg> COMVAYU <span>Admin</span></b><div class="row"><span id="identity"></span><button id="exit">Sign out</button></div></div></header>
-<main><div class="row"><div><h1>Seller management</h1><p>Review your sellers.</p></div><div class="row"><button id="announce" hidden>Announce</button><button id="refresh">Refresh</button><button class="primary" hidden id="addSeller">Add Seller</button></div></div>
+<main><div class="row"><div><h1>Seller management</h1><p>Review your sellers.</p></div><div class="row"><button id="assistant" hidden>AI assistant</button><button id="announce" hidden>Announce</button><button id="refresh">Refresh</button><button class="primary" hidden id="addSeller">Add Seller</button></div></div>
 <nav aria-label="Admin sections"><button id="overview" class="on" aria-current="page" aria-controls="cards recent">Overview</button><button id="users" aria-controls="directory">Users</button></nav>
 <p id="notice" role="status"></p><p role="alert" id="message"></p><div class="cards" id="cards"></div>
 <article id="recent" hidden><h2>Recent activity</h2>
@@ -12,6 +12,7 @@
 <div class="scroll"><table><thead><tr><th>Seller ID</th><th>Status</th><th>Last login · IST</th><th>AI · 30 days</th><th>Access</th><th>History</th></tr></thead><tbody id="rows"></tbody></table></div></article></main>
 <dialog id="announcement"><h2>Send announcement</h2><p>All active sellers you created and still manage will receive this message.</p><form id="announcementForm"><label>Message<input name="message" required maxlength="500"></label><p role="alert"></p><div class="row"><button type="button" id="dismiss">Cancel</button><button class="primary">Send announcement</button></div></form></dialog>
 <dialog id="history" aria-labelledby="historyTitle"><div class="row"><h2 id="historyTitle"></h2><button id="closeHistory">Close</button></div><p>Latest 100 events · IST</p><div id="entries" role="status"></div></dialog>
+<dialog id="adminAI"><h2>AI assistant</h2><p>Ask a general question using platform Ollama. No seller records are attached. Leave out passwords and customer details.</p><form id="askAI"><label>Question<textarea required maxlength="2600" rows="4"></textarea></label><p id="aiAnswer" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></p><div class="row"><button type="button" id="closeAI">Close</button><button class="primary">Ask AI</button></div></form></dialog>
 <dialog id="createSeller"><h2>Add Seller</h2><p>This seller will be assigned to you and must wait for authorization before signing in.</p>
 <form id="sellerForm">
 <label>Seller ID<input name="name" autocomplete="off" minlength="3" maxlength="48" pattern="[a-zA-Z0-9._\-]{3,48}" required></label>

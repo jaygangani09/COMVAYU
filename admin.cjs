@@ -236,7 +236,51 @@ module.exports=async function administration({vault,branding,notifications,billi
       return send({ok:true})
     }
     if(endpoint==='GET /admin/app.js')return send(read(master?'admin.js':'staff.js'),'text/javascript; charset=utf-8')
+    if(master&&id===root&&endpoint==='GET /admin/api/tokenizer'){
+      const {rows}=await sql(`WITH latest AS (
+        SELECT DISTINCT ON(owner) owner,plan,expires FROM cv_subscriptions ORDER BY owner,id DESC
+      ), usage AS (
+        SELECT owner,source,sum(input_tokens) AS inputs,sum(output_tokens) AS outputs,sum(total_tokens) AS tokens,
+        count(*) FILTER(WHERE total_tokens IS NULL) AS missing,count(*) AS calls,
+        count(*) FILTER(WHERE kind='AIImage') AS images,sum(paise) AS fees
+        FROM cv_ai_usage WHERE created>=date_trunc('month',now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'
+        GROUP BY owner,source
+      )
+      SELECT u.id,u.name,u.access_policy,CASE WHEN l.expires>now() THEN l.plan ELSE 'Free' END AS plan,
+        a.source,a.inputs,a.outputs,a.tokens,a.missing,a.calls,a.images,a.fees
+      FROM cv_users u LEFT JOIN latest l ON l.owner=u.id
+      LEFT JOIN usage a ON a.owner=u.id WHERE u.id<>$1 AND u.name<>$2 ORDER BY u.name`,root,internal)
+      const names=new Map(rows.map(u=>[u.id,u.name]))
+      const keys=rows.flatMap(u=>['cv:ai:'+u.id+':text','cv:ai:'+u.id+':images'])
+      const counts=keys.length?await redis.mGet(keys):[]
+      const plans=Object.keys(billing.plans)
+      const items=rows.map((u,i)=>{
+        const p=profile(u)
+        const admin=p.role==='Admin'
+        if(p.pending||p.review||p.archived||p.role==='Auditor')return null
+        const cap=billing.plans[u.plan],limits=billing.aiLimits(cap,u.access_policy)
+        const text=Number(counts[i*2]),images=Number(counts[i*2+1])
+        const high=['text','images'].filter(k=>limits[k]>0&&(k==='text'?text:images)>=limits[k]*0.8)
+        let advice=''
+        const next=plans[plans.indexOf(u.plan)+1]
+        if(high.length&&!p.suspended){
+          advice=admin||!next||high.some(k=>u.access_policy?.[k]!=null&&u.access_policy[k]<=cap[k])?'Review limits':'Consider '+next
+        }
+        return {id:u.id,name:u.name,role:p.role,plan:u.plan,manager:names.get(p.createdBy)||'Direct',
+          limits,text,images,advice,source:u.source,inputs:u.inputs,outputs:u.outputs,tokens:u.tokens,missing:u.missing,calls:u.calls,generated:u.images,fees:u.fees}
+      }).filter(Boolean)
+      return send({items})
+    }
     if(!master){
+      if(endpoint==='POST /admin/api/assistant'){
+        check(me.role==='Admin'&&!(await settings()).maintenance,403,'Assistant unavailable.')
+        const data=await body(req,12000)
+        const policy=await billing.aiPolicy(id,user.access_policy)
+        const result=await ai.assist(redis,{id,access_policy:policy.limits},{task:'adminChat',input:data?.input},check,null,true)
+        await ai.record(sql,id,'AIText','Ollama',0,result,'admin')
+        await audit(id,'AI request completed · admin assistant')
+        return send(result)
+      }
       if(endpoint==='GET /admin/api/recent-sellers'){
         check(me.role==='Admin',403,'Action unavailable.')
         const rows=await sql(`SELECT u.name,a.event,a.occurred FROM cv_users u

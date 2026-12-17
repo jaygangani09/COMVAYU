@@ -15,7 +15,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
   const realFetch=global.fetch
   t.after(()=>{global.fetch=realFetch})
   global.fetch=async(url,options)=>{
-    if(String(url)==='http://global-ai.invalid/api/chat')return Response.json({message:{content:JSON.stringify({Title:'Global',Description:'Free'})}})
+    if(String(url)==='http://global-ai.invalid/api/chat')return Response.json({prompt_eval_count:17,eval_count:8,message:{content:JSON.stringify({Title:'Global',Description:'Free'})}})
     if(String(url).startsWith('https://api.cloudflare.com/client/v4/accounts/'+'b'.repeat(32)+'/ai/run/')){
       assert.equal(options.headers.Authorization,'Bearer global-token')
       return Response.json({result:{image:Buffer.from([255,216,255,255,217]).toString('base64')}})
@@ -300,6 +300,9 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await click('Users')
   await page.getByLabel('Search users').fill(seller.name)
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  await click('Tokenizer')
+  await page.getByText('Seller usage by creator').waitFor()
+  await click('Users')
   await click('Services')
   await page.locator('[data-edit="Resend"]').click()
   await page.getByLabel('RESEND_API_KEY').waitFor()
@@ -336,6 +339,16 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await call('/admin/login',403,'',owner)
   const staff=cookie(await call('/admin/login',200,'',operator))
   await call('/super-admin/api/overview',401,staff)
+  await call('/super-admin/api/tokenizer',401,staff)
+  await call('/admin/api/tokenizer',403,staff)
+  process.env.OLLAMA_URL='http://global-ai.invalid'
+  await call('/admin/api/assistant',200,staff,{input:'How can I organize my inventory?'})
+  delete process.env.OLLAMA_URL
+  const meter=(await (await call('/super-admin/api/tokenizer',200,admin)).json()).items
+  const own=meter.find(r=>r.id===staffId)
+  assert.equal(Number(own.tokens),25)
+  assert.equal(own.source,'admin')
+  assert.equal(Number(meter.find(r=>r.id===target).tokens),25)
   await call('/admin/api/overview',401,admin)
   await call('/admin/api/service',403,staff,{name:'Resend',active:false})
   await call('/admin/api/billing',403,staff,grant)

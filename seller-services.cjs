@@ -10,6 +10,7 @@ const fields={
 }
 module.exports=async({sql,check,locked,token})=>{
  await sql(`CREATE TABLE IF NOT EXISTS cv_ai_usage(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,owner bigint REFERENCES cv_users(id),kind text NOT NULL,provider text NOT NULL,paise integer NOT NULL,created timestamptz DEFAULT now());
+ ALTER TABLE cv_ai_usage ADD COLUMN IF NOT EXISTS input_tokens bigint, ADD COLUMN IF NOT EXISTS output_tokens bigint, ADD COLUMN IF NOT EXISTS total_tokens bigint, ADD COLUMN IF NOT EXISTS source text DEFAULT 'seller';
  CREATE INDEX IF NOT EXISTS cv_ai_owner ON cv_ai_usage(owner,created)`)
  const raw=process.env.COMVAYU_SELLER_KEY
  const key=/^[a-f0-9]{64}$/i.test(raw||'')?Buffer.from(raw,'hex'):null

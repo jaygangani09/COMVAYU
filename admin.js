@@ -186,11 +186,37 @@ function externalServices(){
         '<p>'+description+'</p>'+(!s.ready?'<small>'+setup+'</small>':'')+'</div><button data-service="'+key+'" aria-label="'+action+' '+label+'" '+(!s.ready?'disabled':s.active?'':'class="primary"')+'>'+action+'</button></div>'
     }).join('')+'</article>'
 }
+async function tokenizer(){
+  const host=el('content')
+  host.innerHTML='<article>Loading AI usage…</article>'
+  const {items}=await api('api/tokenizer')
+  if(page!==6)return
+  host.innerHTML='<div id="tokenCards" class="cards"></div><article><h2>AI usage · current month (IST)</h2><p>Token counts come from provider responses. Missing counts include older requests and images without token data. Seller usage includes team activity. Live request counters reset hourly for text and daily for images.</p><div class="row"><input id="tokenSearch" placeholder="Search account or creator"><select id="tokenRole"><option value="">All accounts</option><option>Seller</option><option>Admin</option></select><select id="tokenPlan"><option value="">All plans</option><option>Free</option><option>Basic</option><option>Pro</option><option>Enterprise</option></select><label><input type="checkbox" id="tokenHigh"> Near limit only</label></div><p>At 80% usage, review the next plan or check the administrator’s limits. Suggestions never change billing.</p><div id="tokenRows"></div></article><article><h2>Seller usage by creator</h2><p>Excludes admins’ own requests. Filters apply to both tables.</p><div id="tokenGroups"></div></article>'
+  const fmt=n=>Number(n).toLocaleString('en-IN')
+  const sum=(rows,k)=>rows.reduce((s,r)=>s+Number(r[k]),0)
+  const count=(r,k)=>r[k]==null&&Number(r.calls)?'—':fmt(r[k])
+  function draw(){
+    const role=el('tokenRole').value,plan=el('tokenPlan').value,q=el('tokenSearch').value.trim().toLowerCase()
+    const rows=items.filter(r=>(!role||r.role===role)&&(!plan||r.plan===plan)&&(!el('tokenHigh').checked||r.advice)&&(r.name+' '+r.manager).toLowerCase().includes(q))
+    el('tokenCards').innerHTML=[['Reported tokens',sum(rows,'tokens')],['AI results',sum(rows,'calls')],['Missing token counts',sum(rows,'missing')],['Near limit',rows.filter(r=>r.advice).length]].map(([k,n])=>'<article>'+k+'<b>'+fmt(n)+'</b></article>').join('')
+    el('tokenRows').innerHTML=rows.length?table(['Account','Plan','Created by','Input','Output','Total tokens','Missing','Text / hour','Images / day','Monthly results','Fees','Recommendation'],rows.map(r=>'<tr><td><b>'+escapeText(r.name)+'</b><small>'+r.role+'</small></td><td>'+r.plan+'</td><td>'+escapeText(r.manager)+'</td><td>'+count(r,'inputs')+'</td><td>'+count(r,'outputs')+'</td><td>'+count(r,'tokens')+'</td><td>'+fmt(r.missing)+'</td><td>'+r.text+' / '+r.limits.text+'</td><td>'+r.images+' / '+r.limits.images+'</td><td>'+fmt(r.calls)+' ('+fmt(r.generated)+' images)</td><td>₹'+(r.fees/100).toFixed(2)+'</td><td>'+(r.advice?badge(r.advice,false):'—')+(r.role==='Seller'?'<button data-action="billing" data-user="'+r.id+'">Billing</button>':'')+'</td></tr>').join('')):'<p>No matching accounts.</p>'
+    const groups=new Map()
+    for(const r of rows)if(r.role==='Seller'){
+      if(!groups.has(r.manager))groups.set(r.manager,[])
+      groups.get(r.manager).push(r)
+    }
+    el('tokenGroups').innerHTML=table(['Creator','Sellers','Results','Reported tokens','Missing counts'],[...groups].map(([name,list])=>'<tr><td>'+escapeText(name)+'</td><td>'+list.length+'</td><td>'+fmt(sum(list,'calls'))+'</td><td>'+fmt(sum(list,'tokens'))+'</td><td>'+fmt(sum(list,'missing'))+'</td></tr>').join(''))
+  }
+  for(const id of ['tokenSearch','tokenRole','tokenPlan','tokenHigh'])el(id).oninput=draw
+  draw()
+}
 function render(){
   const queue=state.users.filter(u=>u.review==='waiting')
+  tabs[6]='Tokenizer'
   tabs[5]='Requests ('+queue.length+')'
-  el('nav').innerHTML=tabs.slice(0,admin?6:4).map((s,i)=>'<button data-tab="'+i+'" class="'+(i===page?'on':'')+'">'+s+'</button>').join('')
+  el('nav').innerHTML=tabs.slice(0,admin?7:4).map((s,i)=>'<button data-tab="'+i+'" class="'+(i===page?'on':'')+'">'+s+'</button>').join('')
   el('title').textContent=page?tabs[page]:'Platform overview'
+  if(page===6&&admin)return tokenizer().catch(error)
   if(page===5&&admin){
     el('content').innerHTML='<article><h2>Access requests</h2><p>Only approved accounts can sign in. Rejection blocks this username permanently.</p>'+
       (queue.length?queue.map(u=>'<div class="row line"><div><b>'+escapeText(u.name)+'</b> · '+u.role+'<p>'+escapeText(state.users.find(a=>a.id===u.createdBy)?.name||'Direct registration')+' · '+when(u.requested)+' IST</p></div><button class="primary" data-review="approve" data-id="'+u.id+'">Approve</button><button data-review="reject" data-id="'+u.id+'">Reject</button></div>').join(''):'<p>No requests waiting.</p>')+'</article>'

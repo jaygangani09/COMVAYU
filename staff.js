@@ -10,6 +10,17 @@ async function request(path,data){
   if(!r.ok)throw Error(result.error)
   return result
 }
+get('assistant').onclick=()=>get('adminAI').showModal()
+get('closeAI').onclick=()=>get('adminAI').close()
+get('askAI').onsubmit=async e=>{
+  e.preventDefault()
+  const btn=e.submitter,out=get('aiAnswer')
+  btn.disabled=true
+  out.textContent='Thinking…'
+  try{out.textContent=(await request('api/assistant',{input:e.target.querySelector('textarea').value})).answer}
+  catch(err){out.textContent=err.message}
+  finally{btn.disabled=false}
+}
 function showError(error){get('message').textContent=error.message}
 function render(){
   const search=get('search').value.trim().toLowerCase()
@@ -57,7 +68,7 @@ async function refresh(){
     const data=await request('api/overview')
     get('addSeller').hidden=!data.canCreate
     accounts=data.users;writable=data.writable
-    get('announce').hidden=!writable
+    get('assistant').hidden=get('announce').hidden=!writable
     get('identity').textContent=data.name
     const suspended=accounts.filter(a=>a.suspended&&!a.review).length
     const metrics=[[writable?'Sellers you created':'Assigned sellers',accounts.length],['Enabled',accounts.filter(a=>!a.suspended).length],['Suspended',suspended],['AI completions · 30 days',accounts.reduce((sum,x)=>sum+x.requests,0)]]

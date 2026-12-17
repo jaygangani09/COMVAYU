@@ -520,7 +520,7 @@ async function createApp(folder,invite,secure=true,lookup){
         const kind=payload?.task==='image'?'AIImage':'AIText'
         const config=await aiConfig(kind,policy)
         const result=await ai.assist(redis,user,payload,check,config)
-        if(config||policy.globalAI)await sql('INSERT INTO cv_ai_usage(owner,kind,provider,paise) VALUES($1,$2,$3,$4)',user.id,kind,config?.Provider||((payload.photo||kind==='AIImage')?'Cloudflare':'Ollama'),config?.paise??0)
+        await ai.record(sql,user.id,kind,config?.Provider||((payload.photo||kind==='AIImage')?'Cloudflare':'Ollama'),config?.paise??0,result)
         await audit(user.id,'AI request completed · '+(payload.task==='image'?'image':payload.photo?'analysis':'text'))
         return send(result)
       }

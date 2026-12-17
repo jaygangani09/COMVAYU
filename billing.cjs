@@ -217,5 +217,5 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
     })
     return {ok:true}
   }
-  return {configured:platform.configured,mode:platform.ready?platform.mode:null,limits,aiPolicy,aiLimits,capacity,summary,manage,webhook}
+  return {plans,configured:platform.configured,mode:platform.ready?platform.mode:null,limits,aiPolicy,aiLimits,capacity,summary,manage,webhook}
 }
