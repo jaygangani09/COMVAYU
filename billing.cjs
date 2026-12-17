@@ -74,6 +74,10 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
     return sub?.expires>new Date()?sub.plan:'Free'
   }
   const ongoing=sub=>sub?.provider&&!closed.includes(sub.status)
+  async function aiPolicy(owner,policy){
+    const plan=effective(await latest(owner))
+    return {globalAI:plan==='Free',limits:aiLimits(plans[plan],policy)}
+  }
   async function limits(owner,q=sql){
     return plans[effective(await latest(owner,q))]
   }
@@ -213,5 +217,5 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
     })
     return {ok:true}
   }
-  return {configured:platform.configured,mode:platform.ready?platform.mode:null,limits,aiLimits,capacity,summary,manage,webhook}
+  return {configured:platform.configured,mode:platform.ready?platform.mode:null,limits,aiPolicy,aiLimits,capacity,summary,manage,webhook}
 }

@@ -491,11 +491,17 @@ async function createApp(folder,invite,secure=true,lookup){
         if(extra)current=(await q('SELECT revision,workspace::text FROM cv_businesses WHERE id=$1 FOR UPDATE',extra)).rows[0]
         return work(current,q)
       })
+      const aiConfig=async(kind,policy)=>{
+        if(!policy.globalAI)return vault.get(user.id,kind)
+        const row=await one('SELECT enabled FROM cv_seller_services WHERE owner=$1 AND service=$2',user.id,kind)
+        return row?.enabled===false?false:null
+      }
       if(route==='GET /api/ai'){
-        const options=ai.capabilities()
+        const policy=await billing.aiPolicy(user.id,user.access_policy)
+        const options={...ai.capabilities(),globalAI:policy.globalAI}
         if(business?.role==='Viewer')return send({text:false,image:false})
         for(const kind of ['text','image']){
-          const config=await vault.get(user.id,kind==='text'?'AIText':'AIImage')
+          const config=await aiConfig(kind==='text'?'AIText':'AIImage',policy)
           if(config!==null){
             options[kind]=!!config
             if(kind==='text')options.model=config?config.Provider:'Disabled'
@@ -509,11 +515,12 @@ async function createApp(folder,invite,secure=true,lookup){
       if(route==='POST /api/ai'){
         check(req.headers['if-match']===user.revision,409,'Reload the current account before generating.')
         const payload=await body(req,1600000)
-        user.access_policy=billing.aiLimits(await billing.limits(user.id),user.access_policy)
+        const policy=await billing.aiPolicy(user.id,user.access_policy)
+        user.access_policy=policy.limits
         const kind=payload?.task==='image'?'AIImage':'AIText'
-        const config=await vault.get(user.id,kind)
+        const config=await aiConfig(kind,policy)
         const result=await ai.assist(redis,user,payload,check,config)
-        if(config)await sql('INSERT INTO cv_ai_usage(owner,kind,provider,paise) VALUES($1,$2,$3,$4)',user.id,kind,config.Provider,config.paise)
+        if(config||policy.globalAI)await sql('INSERT INTO cv_ai_usage(owner,kind,provider,paise) VALUES($1,$2,$3,$4)',user.id,kind,config?.Provider||((payload.photo||kind==='AIImage')?'Cloudflare':'Ollama'),config?.paise??0)
         await audit(user.id,'AI request completed · '+(payload.task==='image'?'image':payload.photo?'analysis':'text'))
         return send(result)
       }

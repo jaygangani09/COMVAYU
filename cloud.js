@@ -181,7 +181,7 @@ cloud.assistant=async function(n,id){
       info=blocked?'Enter price, cost and fees in INR first. Use 0 for no fees.':pricePlan(r,id)
     }
     input.value=(image&&r.Prompt?r.Prompt:info).trim().slice(0,2600)
-    note.textContent=image?(settings.image?(settings.imageQuote?.provider||'Cloudflare Workers AI')+' · Usage charges may apply. Only the text below is sent. Review the concept for accuracy before use.':'Image generation is unavailable. Contact your administrator.'):('AI · '+settings.model+' · Verify facts and marketplace requirements before saving.')
+    note.textContent=image?(settings.image?(settings.imageQuote?.provider||'Cloudflare Workers AI')+' · '+(settings.globalAI?'Included on Free at ₹0.':'Usage charges may apply.')+' Only the text below is sent. Review the concept for accuracy before use.':'Image generation is unavailable. Contact your administrator.'):('AI · '+settings.model+' · Verify facts and marketplace requirements before saving.')
     run.disabled=image?!settings.image:!settings.text
     if(task==='competitor'&&!peers.length){note.textContent='Save this product and add a linked competitor first.';run.disabled=true}
     if(task==='pricing'){
@@ -197,7 +197,7 @@ cloud.assistant=async function(n,id){
     const task=select.value, image=task==='image'
     if(!input.value.trim()){output.textContent='Add product details first.';return}
     const quote=settings[image?'imageQuote':'textQuote']
-    if(!consentAI(quote,image))return
+    if(!consentAI(quote,image,settings.globalAI))return
     run.disabled=select.disabled=input.disabled=true
     output.textContent='Generating… You can close the editor to discard the result.'
     try{
@@ -262,9 +262,10 @@ cloud.assistant=async function(n,id){
   box.scrollIntoView({block:'nearest'})
 }
 
-function consentAI(quote,image){
+function consentAI(quote,image,globalAI=false){
   if(quote===false){alert('This AI service is inactive.');return false}
   if(quote)return confirm('Send this request and any attached photo to '+quote.provider+'? Successful result fee: ₹'+(quote.paise/100).toFixed(2)+' for the seller. Provider charges may also apply.')
+  if(globalAI)return !image||confirm('Generate one image with Cloudflare? Included on Free at ₹0.')
   return !image||confirm('Generate one image with Cloudflare? Usage charges may apply.')
 }
 cloud.openStudio=function(){
@@ -316,7 +317,7 @@ cloud.openStudio=function(){
     options.hidden=false
     skip.hidden=!photo
     el('.pick b').textContent=photo?'Replace product image':'Upload product image'
-    el('[data-privacy]').textContent='AI prompt sends '+(photo?'a resized copy of this photo and your instructions':'your instructions')+' to the configured AI provider. Usage charges may apply. Nothing is saved to your catalog.'
+    el('[data-privacy]').textContent='AI prompt sends '+(photo?'a resized copy of this photo and your instructions':'your instructions')+' to the configured AI provider. Free includes global AI at ₹0. Nothing is saved to your catalog.'
     task.value=photo?'':'image'
     task.disabled=!photo
     task.onchange()
@@ -374,9 +375,10 @@ cloud.openStudio=function(){
     e.preventDefault()
     if(loading||!task.value||!query.value.trim())return
     const image=task.value==='image'
-    let quote
-    try{quote=(await this.request('/api/ai'))[image?'imageQuote':'textQuote']}catch(e){status.textContent=e.message;return}
-    if(!consentAI(quote,image))return
+    let settings
+    try{settings=await this.request('/api/ai')}catch(e){status.textContent=e.message;return}
+    const quote=settings[image?'imageQuote':'textQuote']
+    if(!consentAI(quote,image,settings.globalAI))return
     loading=file.disabled=skip.disabled=send.disabled=task.disabled=query.disabled=true
     status.textContent='Working on your request…'
     result.replaceChildren()
@@ -513,7 +515,7 @@ cloud.billing=async function(cycle='monthly'){
       metrics+'<p>Seats include pending invites per business. Account restrictions may lower AI limits.</p><hr>'+
       '<label>Billing cycle<select id="cycle" aria-label="Billing cycle"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>'+offers+
       (data.customerMode?'<h3>Customer payment link · '+E(data.customerMode)+'</h3><label>Amount in INR<input id="linkAmount" type="number" min="1" step="0.01"></label><button data-link>Create link</button><p id="linkResult" style="overflow-wrap:anywhere"></p>':'')+
-      '<h3>AI usage this month · IST</h3><p>Recorded for manual billing. No automatic debit.</p>'+data.usageAI.map(r=>'<p>'+E(r.kind)+' · '+E(r.provider)+' × '+r.count+' · '+money(Number(r.total))+'</p>').join('')+
+      '<h3>AI usage this month · IST</h3><p>'+(plan==='Free'?'Global AI is included at ₹0. Earlier paid usage may appear below.':'Recorded for manual billing. No automatic debit.')+'</p>'+data.usageAI.map(r=>'<p>'+E(r.kind)+' · '+E(r.provider)+' × '+r.count+' · '+money(Number(r.total))+'</p>').join('')+
       '<h3>Invoices and payments</h3>'+(payments||'<p>No payments recorded.</p>')+
       '<h3>Subscription history</h3>'+data.history.map(h=>'<p>'+date(h.created)+' · '+E(h.plan)+' · '+E(h.cycle)+' · '+E(h.status)+'</p>').join('')+
       '<p role="alert"></p><button data-refresh>Refresh billing</button></div>')

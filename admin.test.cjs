@@ -15,6 +15,11 @@ test('admin separation, account permissions, invitations, maintenance and browse
   const realFetch=global.fetch
   t.after(()=>{global.fetch=realFetch})
   global.fetch=async(url,options)=>{
+    if(String(url)==='http://global-ai.invalid/api/chat')return Response.json({message:{content:JSON.stringify({Title:'Global',Description:'Free'})}})
+    if(String(url).startsWith('https://api.cloudflare.com/client/v4/accounts/'+'b'.repeat(32)+'/ai/run/')){
+      assert.equal(options.headers.Authorization,'Bearer global-token')
+      return Response.json({result:{image:Buffer.from([255,216,255,255,217]).toString('base64')}})
+    }
     if(url.startsWith('http://127.0.0.1:'))return realFetch(url,options)
     if(url==='https://api.razorpay.com/v1/payment_links'){
       assert.equal(options.headers.Authorization,'Basic '+Buffer.from('rzp_test_customer:mock').toString('base64'))
@@ -115,6 +120,8 @@ test('admin separation, account permissions, invitations, maintenance and browse
     await payments('deactivate')
     await call('/api/billing',503,sc,{action:'link',amount:500})
     await request('deactivate')
+    const setPlan=plan=>call('/super-admin/api/billing',200,admin,{target,action:'grant',plan,cycle:'monthly'})
+    await setPlan('Basic')
     const config=(name,action,values)=>call(path,200,admin,{target,name,action,values})
     const revision=(await (await call('/api/workspace',200,sc)).json()).revision
     const generate=(task,quote)=>fetch(url+'/api/ai',{method:'POST',headers:{cookie:sc,'X-Comvayu':'1','If-Match':revision},body:JSON.stringify({task,input:'cup',confirmed:true,...quote})})
@@ -130,6 +137,19 @@ test('admin separation, account permissions, invitations, maintenance and browse
       assert.equal((await generate(task,options[prop])).status,200)
       await config(name,'deactivate')
     }
+    await config('AIText','activate')
+    await config('AIImage','activate')
+    await setPlan('Free')
+    Object.assign(process.env,{OLLAMA_URL:'http://global-ai.invalid',CLOUDFLARE_ACCOUNT_ID:'b'.repeat(32),CLOUDFLARE_API_TOKEN:'global-token'})
+    const free=await (await call('/api/ai',200,sc)).json()
+    assert.ok(free.globalAI&&free.text&&free.image&&!free.textQuote&&!free.imageQuote)
+    assert.equal((await (await generate('listing',{})).json()).draft.Title,'Global')
+    assert.equal((await generate('image',{})).status,200)
+    await config('AIImage','deactivate')
+    assert.equal((await generate('image',{})).status,403)
+    delete process.env.OLLAMA_URL
+    delete process.env.CLOUDFLARE_ACCOUNT_ID
+    delete process.env.CLOUDFLARE_API_TOKEN
     assert.equal((await (await call('/api/billing',200,sc)).json()).usageAI.reduce((n,r)=>n+Number(r.total),0),500)
     await call('/api/partners/meesho/'+target,404,'',{})
   }
