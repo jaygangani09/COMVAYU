@@ -18,7 +18,7 @@ function nextPeriod(start,cycle){
   d.setUTCDate(Math.min(day,end.getUTCDate()))
   return d
 }
-module.exports=async function billing({service,notifications,sql,one,redis,locked,check,body,env=process.env,transport=fetch}){
+module.exports=async function billing({vault,service,notifications,sql,one,redis,locked,check,body,env=process.env,transport=fetch}){
   await sql(`
     CREATE TABLE IF NOT EXISTS cv_subscriptions(
       id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, owner bigint NOT NULL REFERENCES cv_users(id),
@@ -30,6 +30,8 @@ module.exports=async function billing({service,notifications,sql,one,redis,locke
       id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, subscription bigint NOT NULL REFERENCES cv_subscriptions(id),
       payment text UNIQUE NOT NULL, invoice text, amount integer NOT NULL, paid timestamptz NOT NULL);
   `)
+  await sql('ALTER TABLE cv_subscriptions ADD COLUMN IF NOT EXISTS gateway text')
+  function gateway(env){
   const key=env.RAZORPAY_KEY_ID,secret=env.RAZORPAY_KEY_SECRET,hook=env.RAZORPAY_WEBHOOK_SECRET
   const ready=!!(key&&secret&&hook&&['test','live'].includes(env.RAZORPAY_MODE)&&key.startsWith('rzp_'+env.RAZORPAY_MODE+'_'))
   const planId=(plan,cycle)=>env['RAZORPAY_PLAN_'+plan.toUpperCase()+'_'+cycle.toUpperCase()]
@@ -54,6 +56,17 @@ module.exports=async function billing({service,notifications,sql,one,redis,locke
     cache.set(id+cycle,{amount:p.item.amount,until:Date.now()+300000})
     return p.item.amount
   }
+  return {api,price,ready,hook,planId,configured,mode:env.RAZORPAY_MODE}
+  }
+  const platform=gateway(env)
+  async function currentGateway(owner,q=sql){
+    const config=await vault?.get(owner,'Razorpay',q)
+    if(config===false)return {configured:false,price:async()=>null}
+    const custom=config?.RAZORPAY_KEY_ID
+    const result=custom?gateway(config):platform
+    return {...result,customer:config?.CUSTOMER_KEY_ID?config:null,custom:custom?Object.fromEntries(Object.entries(config).filter(([k])=>k.startsWith('RAZORPAY_'))):null}
+  }
+  const original=row=>row.gateway?gateway(vault.open(row.owner,'subscription',row.gateway)):platform
   async function latest(owner,q=sql){
     return (await q('SELECT * FROM cv_subscriptions WHERE owner=$1 ORDER BY id DESC LIMIT 1',owner)).rows[0]
   }
@@ -88,11 +101,13 @@ module.exports=async function billing({service,notifications,sql,one,redis,locke
       JOIN cv_subscriptions s ON p.subscription=s.id WHERE s.owner=$1 ORDER BY paid DESC`,owner)).rows
     const history=(await sql('SELECT plan,cycle,created,status,expires FROM cv_subscriptions WHERE owner=$1 ORDER BY id DESC LIMIT 20',owner)).rows
     const prices={}
-    const checkout=configured&&await service('Razorpay')
+    const {configured,price,mode,customer}=await currentGateway(owner)
+    const active=await service('Razorpay')
+    const checkout=configured&&active
     if(!admin&&checkout)await Promise.all(Object.keys(plans).slice(1).flatMap(p=>cycles.map(async c=>{
       prices[p+c]=await price(p,c).catch(()=>null)
     })))
-    return {plan,plans,prices,history,payments,mode:checkout?env.RAZORPAY_MODE:'manual',
+    return {plan,plans,prices,history,payments,customerMode:active&&customer?customer.CUSTOMER_KEY_ID.split('_')[1]:null,mode:checkout?mode:'manual',
       limits:{...plans[plan],...aiLimits(plans[plan],usage.access_policy)},
       used:{text:Number(text),images:Number(images),businesses:Number(usage.businesses),seats:Number(usage.seats),storage:Number(usage.bytes)/1048576},
       subscription:sub&&{plan:sub.plan,cycle:sub.cycle,status:!sub.provider&&sub.plan!=='Free'&&plan==='Free'?'expired':sub.status,
@@ -102,10 +117,20 @@ module.exports=async function billing({service,notifications,sql,one,redis,locke
   async function manage(owner,input,admin){
     const {action,plan,cycle}=input
     if(action==='summary')return summary(owner,!!admin)
+    if(action==='link'&&!admin){
+      const {customer}=await currentGateway(owner)
+      check(customer&&await service('Razorpay'),503,'Customer links are disabled.')
+      check(Number.isSafeInteger(input.amount)&&input.amount>=100&&input.amount<=100000000,400,'Invalid link amount.')
+      const account=gateway({RAZORPAY_KEY_ID:customer.CUSTOMER_KEY_ID,RAZORPAY_KEY_SECRET:customer.CUSTOMER_KEY_SECRET,RAZORPAY_WEBHOOK_SECRET:customer.CUSTOMER_WEBHOOK_SECRET,RAZORPAY_MODE:customer.CUSTOMER_KEY_ID.split('_')[1]})
+      const link=await account.api('payment_links',{amount:input.amount,currency:'INR',description:'Customer payment',notify:{sms:false,email:false}})
+      check(hosted(link.short_url)&&link.amount===input.amount&&link.currency==='INR',502,'Invalid link response.')
+      await sql('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',owner,'Customer payment link created')
+      return {url:link.short_url}
+    }
     if(action==='invoice'){
-      const row=await one('SELECT p.invoice FROM cv_payments p JOIN cv_subscriptions s ON s.id=p.subscription WHERE s.owner=$1 AND p.payment=$2',owner,String(input.payment))
+      const row=await one('SELECT s.owner,s.gateway,p.invoice FROM cv_payments p JOIN cv_subscriptions s ON s.id=p.subscription WHERE s.owner=$1 AND p.payment=$2',owner,String(input.payment))
       check(/^inv_[a-zA-Z0-9]+$/.test(row?.invoice||''),404,'Invoice unavailable.')
-      const invoice=await api('invoices/'+row.invoice)
+      const invoice=await original(row).api('invoices/'+row.invoice)
       check(invoice.id===row.invoice&&hosted(invoice.short_url),404,'Invoice link unavailable.')
       return {url:invoice.short_url}
     }
@@ -119,7 +144,7 @@ module.exports=async function billing({service,notifications,sql,one,redis,locke
       if(action==='cancel'){
         check(ongoing(sub)&&!sub.stopping,409,'No recurring subscription to cancel.')
         const defer=sub.status==='active'
-        const result=await api('subscriptions/'+sub.provider+'/cancel',{cancel_at_cycle_end:defer})
+        const result=await original(sub).api('subscriptions/'+sub.provider+'/cancel',{cancel_at_cycle_end:defer})
         check(result.id===sub.provider,502,'Cancellation not confirmed.')
         await q('UPDATE cv_subscriptions SET stopping=true,renews=NULL,status=$2,checkout=NULL WHERE id=$1',sub.id,result.status)
         await notifications.add(q,owner,'Subscriptions','Cancellation requested',sub.plan+' · renewal stopped')
@@ -141,26 +166,30 @@ module.exports=async function billing({service,notifications,sql,one,redis,locke
       }
       check(action==='subscribe'&&plan!=='Free'&&effective(sub)==='Free',409,'Wait until the current term ends before subscribing.')
       check(await service('Razorpay',q),503,'New checkout is disabled.')
+      const {price,api,planId,custom}=await currentGateway(owner,q)
+      check(api,503,'New checkout is disabled.')
       const amount=await price(plan,cycle,true)
       check(amount&&amount===input.amount,409,'Checkout unavailable or price changed. Refresh billing.')
       const remote=planId(plan,cycle)
       const s=await api('subscriptions',{plan_id:remote,total_count:cycle==='monthly'?120:10,quantity:1,customer_notify:true,expire_by:Math.floor(Date.now()/1000)+86400})
       check(/^sub_[a-zA-Z0-9]+$/.test(s.id)&&s.plan_id===remote&&hosted(s.short_url),502,'Invalid checkout response.')
-      await q("INSERT INTO cv_subscriptions(owner,plan,cycle,status,provider,price,remote_plan,checkout) VALUES($1,$2,$3,'created',$4,$5,$6,$7)",owner,plan,cycle,s.id,amount,remote,s.short_url)
+      await q("INSERT INTO cv_subscriptions(owner,plan,cycle,status,provider,price,remote_plan,checkout,gateway) VALUES($1,$2,$3,'created',$4,$5,$6,$7,$8)",owner,plan,cycle,s.id,amount,remote,s.short_url,custom?vault.seal(owner,'subscription',custom):null)
       await log('Checkout created · '+plan+' · '+cycle)
       return {url:s.short_url}
     })
   }
 
   async function webhook(req){
-    check(ready,503,'Billing unavailable.')
     const raw=await body(req,262144,true)
+    let e
+    try{e=JSON.parse(raw)}catch{check(false,400,'Invalid payload.')}
+    const s=e?.payload?.subscription?.entity,p=e?.payload?.payment?.entity
+    const row=typeof s?.id==='string'?await one('SELECT owner,gateway FROM cv_subscriptions WHERE provider=$1',s.id):null
+    const {ready,hook}=row?original(row):platform
+    check(ready,503,'Billing unavailable.')
     const sig=req.headers['x-razorpay-signature']||''
     check(/^[a-f0-9]{64}$/.test(sig)&&timingSafeEqual(Buffer.from(sig,'hex'),createHmac('sha256',hook).update(raw).digest()),403,'Invalid webhook signature.')
-    const e=JSON.parse(raw)
-    const s=e.payload?.subscription?.entity,p=e.payload?.payment?.entity
     if(!s||!String(e.event).startsWith('subscription.'))return {ok:true}
-    const row=await one('SELECT owner FROM cv_subscriptions WHERE provider=$1',s.id)
     if(!row)return {ok:true}
     await locked(row.owner,async(_,q)=>{
       const sub=(await q('SELECT * FROM cv_subscriptions WHERE provider=$1',s.id)).rows[0]
@@ -183,5 +212,5 @@ module.exports=async function billing({service,notifications,sql,one,redis,locke
     })
     return {ok:true}
   }
-  return {configured,mode:ready?env.RAZORPAY_MODE:null,limits,aiLimits,capacity,summary,manage,webhook}
+  return {configured:platform.configured,mode:platform.ready?platform.mode:null,limits,aiLimits,capacity,summary,manage,webhook}
 }

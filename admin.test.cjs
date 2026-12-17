@@ -12,6 +12,20 @@ test('admin separation, account permissions, invitations, maintenance and browse
   const dir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'admin-ci-'))
   let server,url
   const records=new Map()
+  const realFetch=global.fetch
+  t.after(()=>{global.fetch=realFetch})
+  global.fetch=async(url,options)=>{
+    if(url.startsWith('http://127.0.0.1:'))return realFetch(url,options)
+    if(url==='https://api.razorpay.com/v1/payment_links'){
+      assert.equal(options.headers.Authorization,'Basic '+Buffer.from('rzp_test_customer:mock').toString('base64'))
+      return Response.json({amount:500,currency:'INR',short_url:'https://rzp.io/fixture'})
+    }
+    if(url.endsWith('/plans/plan_scoped')){
+      assert.equal(options.headers.Authorization,'Basic '+Buffer.from('rzp_test_platform:mock').toString('base64'))
+      return Response.json({id:'plan_scoped',period:'monthly',interval:1,item:{amount:12345,currency:'INR'}})
+    }
+    throw Error('Unexpected provider endpoint')
+  }
   async function start(){
     server=await createApp(dir,'invite',false,async name=>records.get(name)||[])
     await new Promise(ok=>server.listen(0,'127.0.0.1',ok))
@@ -68,6 +82,16 @@ test('admin separation, account permissions, invitations, maintenance and browse
     assert.equal(saved.items.find(r=>r.name==='Meesho').active,false)
     await request('activate')
     await call('/api/partners/meesho/'+target,400,'',{})
+    const payments=(action,values)=>call(path,200,admin,{target,name:'Razorpay',action,values})
+    await payments('save',{CUSTOMER_KEY_ID:'rzp_test_customer',CUSTOMER_KEY_SECRET:'mock',CUSTOMER_WEBHOOK_SECRET:'customer-hook',RAZORPAY_KEY_ID:'rzp_test_platform',RAZORPAY_KEY_SECRET:'mock',RAZORPAY_WEBHOOK_SECRET:'platform-hook',RAZORPAY_PLAN_PRO_MONTHLY:'plan_scoped'})
+    await payments('activate')
+    const bill=await (await call('/api/billing',200,sc)).json()
+    assert.equal(bill.prices.Promonthly,12345)
+    assert.equal(bill.customerMode,'test')
+    await call('/api/billing',200,sc,{action:'link',amount:500})
+    await call('/api/billing',503,normal,{action:'link',amount:500})
+    await payments('deactivate')
+    await call('/api/billing',503,sc,{action:'link',amount:500})
     await request('deactivate')
     await call('/api/partners/meesho/'+target,404,'',{})
   }
@@ -218,6 +242,10 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await click('Users')
   await page.getByLabel('Search users').fill(seller.name)
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  await click('Services')
+  await page.locator('[data-edit="Resend"]').click()
+  await page.getByLabel('RESEND_API_KEY').waitFor()
+  await click('Cancel')
   await click('Billing')
   await page.getByText('Current plan · Free',{exact:true}).waitFor()
   await click('Cancel')

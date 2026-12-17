@@ -281,7 +281,7 @@ async function createApp(folder,invite,secure=true,lookup){
   const vault=await require('./seller-services.cjs')({sql,check,locked,token})
   const service=(name,q)=>administration.service(name,q)
   const notifications=await require('./notifications.cjs')({vault,service,sql,one,redis,check,body,locked})
-  const billing=await require('./billing.cjs')({service,notifications,sql,one,redis,locked,check,body})
+  const billing=await require('./billing.cjs')({vault,service,notifications,sql,one,redis,locked,check,body})
   const branding=await require('./branding.cjs')({vault,service,sql,one,check,body,token,redis,hash,audit,lookup})
   const administration=await require('./admin.cjs')({vault,branding,notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
   const teams=await require('./teams.cjs')({notifications,billing,sql,one,token,check,body,locked,root:administration.root})
@@ -336,10 +336,10 @@ async function createApp(folder,invite,secure=true,lookup){
       const payment=route.match(/^POST \/api\/partners\/razorpay\/([1-9]\d{0,17})$/)
       if(payment){
         const id=payment[1],config=await service('Razorpay')&&await vault.get(id,'Razorpay')
-        check(config,404,'Unavailable')
+        check(config?.CUSTOMER_WEBHOOK_SECRET,404,'Unavailable')
         const raw=await body(req,250000,true),sig=req.headers['x-razorpay-signature']||''
         const {createHmac,timingSafeEqual}=require('node:crypto')
-        check(/^[a-f0-9]{64}$/.test(sig)&&timingSafeEqual(Buffer.from(sig,'hex'),createHmac('sha256',config.RAZORPAY_WEBHOOK_SECRET).update(raw).digest()),403,'Invalid signature.')
+        check(/^[a-f0-9]{64}$/.test(sig)&&timingSafeEqual(Buffer.from(sig,'hex'),createHmac('sha256',config.CUSTOMER_WEBHOOK_SECRET).update(raw).digest()),403,'Invalid signature.')
         const event=JSON.parse(raw),p=event.payload?.payment?.entity
         if(['payment.captured','payment.failed'].includes(event.event)){
           check(/^pay_[A-Za-z0-9]+$/.test(p?.id)&&Number.isSafeInteger(p.amount)&&/^[A-Z]{3}$/.test(p.currency),400,'Invalid payment.')

@@ -504,6 +504,7 @@ cloud.billing=async function(cycle='monthly'){
       (s?.managed&&!s.stopping?'<button data-cancel>Cancel subscription</button>':'')+
       metrics+'<p>Seats include pending invites per business. Account restrictions may lower AI limits.</p><hr>'+
       '<label>Billing cycle<select id="cycle" aria-label="Billing cycle"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>'+offers+
+      (data.customerMode?'<h3>Customer payment link · '+E(data.customerMode)+'</h3><label>Amount in INR<input id="linkAmount" type="number" min="1" step="0.01"></label><button data-link>Create link</button><p id="linkResult" style="overflow-wrap:anywhere"></p>':'')+
       '<h3>Invoices and payments</h3>'+(payments||'<p>No payments recorded.</p>')+
       '<h3>Subscription history</h3>'+data.history.map(h=>'<p>'+date(h.created)+' · '+E(h.plan)+' · '+E(h.cycle)+' · '+E(h.status)+'</p>').join('')+
       '<p role="alert"></p><button data-refresh>Refresh billing</button></div>')
@@ -520,6 +521,17 @@ cloud.billing=async function(cycle='monthly'){
       if(btn.hasAttribute('data-cancel')&&!confirm('Stop renewal or cancel the pending checkout? Paid access continues through its term.'))return
       btn.disabled=true
       try{
+        if(btn.hasAttribute('data-link')){
+          const input=panel.querySelector('#linkAmount')
+          if(!input.value||!input.checkValidity())throw Error('Enter a valid amount.')
+          const amount=Math.round(input.valueAsNumber*100)
+          if(confirm('Create a customer payment link for '+money(amount)+' in '+data.customerMode+' mode?')){
+            const result=await this.request('/api/billing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'link',amount})})
+            panel.querySelector('#linkResult').textContent=result.url
+          }
+          btn.disabled=false
+          return
+        }
         const payload=name?{action:'subscribe',plan:name,cycle,amount:prices[name+cycle]}:invoice!==undefined?{action:'invoice',payment:data.payments[invoice].payment}:{action:'cancel'}
         const result=await this.request('/api/billing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
         if(result.url)location.assign(result.url)

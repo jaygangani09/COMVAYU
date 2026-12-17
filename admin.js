@@ -158,11 +158,11 @@ async function sellerServices(u,change={action:'summary'}){
     }
     pop.querySelector('[data-edit="'+name+'"]').onclick=()=>{
       const hint={Domains:'Primary business only. Verify DNS in Branding, connect the hostname in Railway and approve in Settings.',
-        Razorpay:'Customer payment alerts only. Subscribe to payment.captured and payment.failed. Platform billing stays separate.',
+        Razorpay:'Complete either section or both. Saving replaces both sections. Send payment.captured and payment.failed to the customer URL below. Send subscription events to /api/razorpay/webhook.',
         Meesho:'Use a unique signing secret of at least 32 characters for this seller’s bridge.'}
       const url=['Razorpay','Meesho'].includes(name)?'<p style="overflow-wrap:anywhere">'+location.origin+'/api/partners/'+name.toLowerCase()+'/'+u.id+'</p>':''
       dialog(u.name+' · '+title(name),'<p>'+ (hint[name]||'Enter all values. Saved credentials cannot be displayed.')+'</p>'+url+
-        fields.map(k=>'<label>'+k+'<input required maxlength="4096" autocomplete="new-password" type="'+(/hostname|EMAIL_FROM|_ID$/.test(k)?'text':'password')+'" name="'+k+'"></label>').join(''),
+        fields.map(k=>(k==='CUSTOMER_KEY_ID'?'<h3>Customer payments · seller account</h3>':k==='RAZORPAY_KEY_ID'?'<h3>Subscriptions · COMVAYU account only</h3><p>Use at least one platform plan ID.</p>':'')+'<label>'+k+'<input '+(name==='Razorpay'?'':'required')+' maxlength="4096" autocomplete="new-password" type="'+(/hostname|EMAIL_FROM|_ID$/.test(k)?'text':'password')+'" name="'+k+'"></label>').join(''),
         'Save inactive',f=>sellerServices(u,{name,action:'save',values:Object.fromEntries(f)}))
     }
   }

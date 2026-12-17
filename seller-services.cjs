@@ -1,6 +1,6 @@
 const crypto=require('node:crypto')
 const fields={
- Razorpay:['RAZORPAY_WEBHOOK_SECRET'],
+ Razorpay:['CUSTOMER_KEY_ID','CUSTOMER_KEY_SECRET','CUSTOMER_WEBHOOK_SECRET','RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET','RAZORPAY_WEBHOOK_SECRET',...['BASIC','PRO','ENTERPRISE'].flatMap(p=>['MONTHLY','YEARLY'].map(c=>'RAZORPAY_PLAN_'+p+'_'+c))],
  Resend:['RESEND_API_KEY','COMVAYU_EMAIL_FROM'],
  Amazon:['AMAZON_CLIENT_ID','AMAZON_CLIENT_SECRET','AMAZON_REFRESH_TOKEN'],
  Flipkart:['FLIPKART_APP_ID','FLIPKART_APP_SECRET'],
@@ -40,8 +40,22 @@ module.exports=async({sql,check,locked,token})=>{
      const clean={}
      for(const k of fields[name]){
       const v=values?.[k]
+      if(name==='Razorpay'&&!v)continue
       check(typeof v==='string'&&v.trim()&&v.length<=4096&&!/[\r\n\0]/.test(v),400,'Check required fields.')
       clean[k]=v.trim()
+     }
+     if(name==='Razorpay'){
+      const customer=Object.keys(clean).some(k=>k.startsWith('CUSTOMER_'))
+      const platform=Object.keys(clean).some(k=>k.startsWith('RAZORPAY_'))
+      check(customer||platform,400,'Complete at least one payment section.')
+      if(customer)check(/^rzp_(test|live)_\w+$/.test(clean.CUSTOMER_KEY_ID)&&clean.CUSTOMER_KEY_SECRET&&clean.CUSTOMER_WEBHOOK_SECRET,400,'Complete customer payment credentials.')
+      if(platform){
+       check(/^rzp_(test|live)_\w+$/.test(clean.RAZORPAY_KEY_ID)&&clean.RAZORPAY_KEY_SECRET&&clean.RAZORPAY_WEBHOOK_SECRET,400,'Complete platform payment credentials.')
+       const plans=Object.entries(clean).filter(([k])=>k.startsWith('RAZORPAY_PLAN_'))
+       check(plans.length&&plans.every(([,v])=>/^plan_[A-Za-z0-9]+$/.test(v)),400,'Enter at least one valid subscription plan ID.')
+       clean.RAZORPAY_MODE=clean.RAZORPAY_KEY_ID.split('_')[1]
+       check(!customer||clean.CUSTOMER_KEY_ID!==clean.RAZORPAY_KEY_ID&&clean.CUSTOMER_WEBHOOK_SECRET!==clean.RAZORPAY_WEBHOOK_SECRET,400,'Use separate merchant and platform accounts and webhook secrets.')
+      }
      }
      if(name==='Meesho')check(clean.MEESHO_BRIDGE_SECRET.length>=32,400,'Use at least 32 characters.')
      if(name==='Resend')check(/@[^\s]+\./.test(clean.COMVAYU_EMAIL_FROM),400,'Enter a sender address.')
@@ -72,5 +86,5 @@ module.exports=async({sql,check,locked,token})=>{
    })}
   })
  }
- return {get,manage}
+ return {get,manage,seal,open}
 }
