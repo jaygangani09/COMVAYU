@@ -18,6 +18,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
     if(String(url)==='http://global-ai.invalid/api/chat')return Response.json({prompt_eval_count:17,eval_count:8,message:{content:JSON.stringify({Title:'Global',Description:'Free'})}})
     if(String(url).startsWith('https://api.cloudflare.com/client/v4/accounts/'+'b'.repeat(32)+'/ai/run/')){
       assert.equal(options.headers.Authorization,'Bearer global-token')
+      if(JSON.parse(options.body).prompt==='bad input')return Response.json({errors:[{code:5001,message:'prompt length rejected private-data'}]},{status:400})
       if(JSON.parse(options.body).prompt==='simulate failure')return Response.json({}, {status:503})
       return Response.json({result:{image:Buffer.from([255,216,255,255,217]).toString('base64')}})
     }
@@ -145,6 +146,11 @@ test('admin separation, account permissions, invitations, maintenance and browse
     const free=await (await call('/api/ai',200,sc)).json()
     assert.ok(free.globalAI&&free.text&&free.image&&!free.textQuote&&!free.imageQuote)
     assert.equal((await (await generate('listing',{})).json()).draft.Title,'Global')
+    const invalid=await generate('image',{input:'bad input'})
+    const warning=(await invalid.json()).error
+    assert.match(warning,/Cloudflare HTTP 400.*5001.*shorter/)
+    assert.ok(!warning.includes('private-data'))
+    assert.equal((await generate('image',{input:'x'.repeat(2049)})).status,400)
     const rejected=await generate('image',{input:'simulate failure'})
     assert.equal(rejected.status,502)
     assert.match((await rejected.json()).error,/HTTP 503/)

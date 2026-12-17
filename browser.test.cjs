@@ -114,6 +114,12 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   assert.equal(imagesSent.length,2)
   assert.equal(imagesSent[0].input,'Edited front view')
   assert.ok(imagesSent[1].photo.startsWith('/9j/'))
+  assert.deepEqual(await p.evaluate(async data=>{
+    const img=new Image()
+    img.src='data:image/jpeg;base64,'+data
+    await img.decode()
+    return [img.width,img.height]
+  },imagesSent[1].photo),[448,448])
   assert.equal(await p.getByText('Download image',{exact:true}).count(),2)
   await p.keyboard.press('Escape')
   await click('New request')

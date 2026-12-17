@@ -197,6 +197,7 @@ cloud.assistant=async function(n,id){
     const task=select.value, image=task==='image'
     if(!input.value.trim()){output.textContent='Add product details first.';return}
     const quote=settings[image?'imageQuote':'textQuote']
+    if(image&&quote?.provider!=='OpenAI'&&input.value.length>2048){output.textContent='Shorten the image prompt to 2,048 characters.';return}
     if(!consentAI(quote,image,settings.globalAI))return
     run.disabled=select.disabled=input.disabled=true
     output.textContent='Generating… You can close the editor to discard the result.'
@@ -365,7 +366,14 @@ cloud.openStudio=function(batch=false){
         }
         preview.src=resize(896)
         original=preview.src.split(',')[1]
-        photo=resize(496).split(',')[1]
+        // Keep the whole reference in a square JPEG below the provider's 512px limit.
+        const side=448,scale=Math.min(side/bitmap.width,side/bitmap.height)
+        canvas.width=canvas.height=side
+        ctx.fillStyle='white'
+        ctx.fillRect(0,0,side,side)
+        const w=bitmap.width*scale,h=bitmap.height*scale
+        ctx.drawImage(bitmap,(side-w)/2,(side-h)/2,w,h)
+        photo=canvas.toDataURL('image/jpeg',0.84).split(',')[1]
         preview.hidden=false
       }finally{bitmap.close()}
       ready()
@@ -409,15 +417,15 @@ cloud.openStudio=function(batch=false){
   }
   const renderChoices=(base,n)=>{
     const styles=['Front view, seamless white background','Three-quarter angle with soft shadows','Close-up of visible product details','Minimal lifestyle setting with natural light','Overhead flat lay on a neutral surface','Premium studio shot with dramatic side lighting']
-    const variants=base.split(/\s*\|\|\s*/).filter(Boolean)
+    const variants=base.split(/\s*\|\|\s*|\n+(?=\s*(?:\d+[.)]|Prompt \d+:))/i).map(v=>v.trim()).filter(Boolean)
     result.replaceChildren()
     const cards=[]
     for(let i=0;i<n;i++){
       const card=document.createElement('article')
       card.style='padding:12px;border:1px solid #dedfee;border-radius:12px;margin:10px 0'
-      card.innerHTML='<label><input type="checkbox" checked> Image '+(i+1)+' · '+styles[i]+'</label><textarea rows="4" maxlength="2600" aria-label="Prompt '+(i+1)+'"></textarea><div></div>'
+      card.innerHTML='<label><input type="checkbox" checked> Image '+(i+1)+' · '+styles[i]+'</label><textarea rows="4" maxlength="2048" aria-label="Prompt '+(i+1)+'"></textarea><div></div>'
       const field=card.querySelector('textarea'),pick=card.querySelector('input'),out=card.querySelector('div')
-      field.value=((variants.length===n?variants[i]:variants[0]||query.value).trim().slice(0,2480)+'\n'+styles[i]+'. Preserve the exact product, colors and markings.')
+      field.value=((variants[i]||variants[0]||query.value).trim().replace(/\s+/g,' ').slice(0,1900)+'\n'+styles[i]+'. Preserve the exact product, colors and markings.')
       cards.push({pick,field,out,index:i+1})
       result.append(card)
     }
@@ -460,7 +468,7 @@ cloud.openStudio=function(batch=false){
           c.out.textContent='Generating image '+c.index+'…'
           c.out.scrollIntoView({block:'nearest'})
           status.textContent='Generating '+(i+1)+' of '+selected.length+'…'
-          const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({task:'image',input:c.field.value.trim(),photo:photo||undefined,confirmed:true,...quote})})
+          const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({task:'image',input:c.field.value.trim().replace(/\s+/g,' '),photo:photo||undefined,confirmed:true,...quote})})
           if(!response.image)throw Error('Image unavailable. Review your selection before retrying.')
           c.out.replaceChildren()
           showImage(c.out,response,c.index)

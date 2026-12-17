@@ -35,6 +35,19 @@ async function record(sql,owner,kind,provider,paise,result,source='seller'){
   const {input,output,total}=result[meter]||{}
   await sql('INSERT INTO cv_ai_usage(owner,kind,provider,paise,input_tokens,output_tokens,total_tokens,source) VALUES($1,$2,$3,$4,$5,$6,$7,$8)',owner,kind,provider,paise,input,output,total,source)
 }
+async function rejection(res){
+  const data=await res.json?.().catch(()=>null)
+  const issue=data?.errors?.[0]||data?.error
+  const message=String(issue?.message||'')
+  const code=String(issue?.code||'')
+  const detail=/quota|credits|billing|payment|neuron|free tier/i.test(message)?'Provider quota exhausted. Ask the administrator to check AI billing.':
+    /moderation|safety|content policy|unsafe/i.test(message)?'The provider declined this content. Review the image and instructions.':
+    /dimension|resolution|width|height|image size/i.test(message)?'The provider rejected the photo dimensions. Try a square photo.':
+    /prompt|maximum length|too long/i.test(message)?'The provider rejected the prompt. Try a shorter description.':
+    /permission|unauthorized|authentication/i.test(message)?'Ask the administrator to verify provider credentials.':
+    /model/i.test(message)?'The requested AI model is unavailable. Ask the administrator to check model access.':''
+  return Object.assign(Error('Provider rejected request'),{providerStatus:res.status,detail,code:/^[0-9]{1,9}$/.test(code)?code:''})
+}
 function imageResult(data){
   const encoded=(data.result?.image??data.image)?.replace(/^data:image\/jpeg;base64,/, '')
   if(data.success===false||typeof encoded!=='string'||!encoded.length||encoded.length>6990508)throw Error('Invalid image')
@@ -65,7 +78,7 @@ async function withPhoto(task,input,photo,request=fetch,env=process.env){
     })
   }
   const res=await request(root+endpoint,options)
-  if(!res.ok)throw Object.assign(Error('Cloudflare request rejected'),{providerStatus:res.status})
+  if(!res.ok)throw await rejection(res)
   const data=await res.json()
   if(task==='image')return imageResult(data)
   const answer=(data.result||data).choices?.[0]?.message?.content
@@ -82,7 +95,7 @@ async function generate(task,input,request=fetch,env=process.env){
       method:'POST',redirect:'error',headers:{Authorization:'Bearer '+env.CLOUDFLARE_API_TOKEN.trim(),'Content-Type':'application/json'},
       body:JSON.stringify({prompt:input,steps:4}),signal:AbortSignal.timeout(150000)
     })
-    if(!res.ok)throw Object.assign(Error('Cloudflare request rejected'),{providerStatus:res.status})
+    if(!res.ok)throw await rejection(res)
     const data=await res.json()
     return imageResult(data)
   }
@@ -122,7 +135,7 @@ async function customAI(c,task,input,photo){
       body=JSON.stringify(body)
     }
     const r=await fetch(root+path,{method:'POST',redirect:'error',headers,body,signal:AbortSignal.timeout(150000)})
-    if(!r.ok)throw Object.assign(Error('Provider unavailable'),{providerStatus:r.status})
+    if(!r.ok)throw await rejection(r)
     return r.json()
   }
   if(task==='image'){
@@ -162,6 +175,7 @@ async function assist(redis,user,payload,check,custom=null,admin=false){
   check(typeof task==='string'&&(admin?task==='adminChat'&&!vision:Object.hasOwn(vision?photoTasks:tasks,task)||task==='image'),400,'Choose a supported task.')
   check(typeof input==='string'&&input.trim()&&input.length<=2600,400,'Supply up to 2,600 characters of product details.')
   const image=task==='image'
+  if(image&&custom?.Provider!=='OpenAI')check(input.length<=2048,400,'Use at most 2,048 characters for each image prompt.')
   const maximum=image?(user.access_policy?.images??5):(user.access_policy?.text??30)
   check(maximum>0,403,'This AI feature has been disabled by your administrator.')
   check(custom|| (image?capabilities().image&&payload.confirmed===true:vision||capabilities().text),503,'Provider unavailable or confirmation missing.')
@@ -178,7 +192,10 @@ async function assist(redis,user,payload,check,custom=null,admin=false){
     if((custom||image||vision)&&[401,403].includes(error.providerStatus))check(false,502,'Ask your administrator to check AI credentials.')
     if((custom||image||vision)&&error.providerStatus===429)check(false,429,'AI provider usage limit reached. Try again later.')
     if(error.name==='TimeoutError')check(false,504,'The AI provider timed out. Please retry.')
-    if(error.providerStatus)check(false,502,'AI provider returned HTTP '+error.providerStatus+'. No generation was counted.')
+    if(error.providerStatus){
+      const label=custom?.Provider||((image||vision)?'Cloudflare':'Ollama')
+      check(false,502,label+' HTTP '+error.providerStatus+(error.code?' (code '+error.code+')':'')+'. '+(error.detail||'Request rejected.')+' No generation was counted.')
+    }
     if(error.message==='Empty response')check(false,502,'Photo analysis returned no prompt. Try a smaller batch or enter your own prompt.')
     check(false,502,image?'The provider did not return a usable image. Retry this shot.':'The AI service did not return a usable response. Please retry.')
     }
