@@ -687,6 +687,19 @@ test('admin separation, account permissions, invitations, maintenance and browse
     return String((digest.readUInt32BE(digest[19]&15)&0x7fffffff)%1000000).padStart(6,'0')
   }
   for(const [base,creds] of [['/super-admin',{name:owner.name,password:process.env.COMVAYU_ADMIN_PASSWORD}],['/admin',{name:directName,password:tempPassword}]]){
+    const mobile=await browser.newPage({viewport:{width:360,height:780}})
+    mobile.setDefaultTimeout(7000)
+    const enter=async()=>{
+      await mobile.goto(url+base)
+      await mobile.getByLabel('Username').fill(creds.name)
+      await mobile.getByLabel('Password',{exact:true}).fill(creds.password)
+      await mobile.getByRole('button',{name:'Sign in'}).click()
+      await mobile.getByLabel('Verification code').waitFor()
+    }
+    await enter()
+    assert.equal(await mobile.getByLabel('Setup key').inputValue().then(s=>s.length),32)
+    await mobile.locator('img').evaluate(img=>img.decode())
+    assert.ok(await mobile.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
     const first=await call(base+'/login',200,'',creds)
     assert.equal(first.headers.get('set-cookie'),null)
     const {setup,challenge,qr}=await first.json()
@@ -704,6 +717,11 @@ test('admin separation, account permissions, invitations, maintenance and browse
     await call(base+'/verify',403,'',{challenge:again.challenge,code})
     await call(base+'/verify',200,'',{challenge:again.challenge,code:codes[0]})
     await call(base+'/verify',403,'',{challenge:(await login()).challenge,code:codes[0]})
+    await enter()
+    await mobile.getByLabel('Verification code').fill(codes[1])
+    await mobile.getByRole('button',{name:'Verify'}).click()
+    await mobile.getByRole('button',{name:'Refresh',exact:true}).waitFor()
+    await mobile.close()
   }
   await stop()
   delete process.env.COMVAYU_ADMIN_PASSWORD
