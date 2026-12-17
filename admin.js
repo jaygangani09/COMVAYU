@@ -35,7 +35,7 @@ function listing(){
   if(!users.length)return '<p>No matching users.</p>'
   return table(['Account','Role','Status','Actions','Assigned to','Created by','Last login · IST','AI · 30 days','Storage'],users.map(u=>{
     const action=(key,label)=>'<button data-user="'+u.id+'" data-action="'+key+'">'+label+'</button>'
-    const buttons=u.role==='Super Admin'?'Protected':action('monitor','Monitor')+(u.role==='Seller'&&!u.archived&&!u.pending?action('billing','Billing'):'')+(u.archived?action('restore','Restore'):
+    const buttons=u.role==='Super Admin'?'Protected':action('monitor','Monitor')+(u.role==='Seller'&&!u.archived&&!u.pending?action('billing','Billing')+action('services','Services'):'')+(u.archived?action('restore','Restore'):
       (u.pending?(u.role==='Admin'?action('setPassword','Set password'):'')+action('reissue','New code'):'<button data-edit="'+u.id+'">Manage</button>'+action(u.suspended?'activate':'deactivate',u.suspended?'Activate':'Deactivate'))+action('remove','Remove'))
     return '<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+badge(statusOf(u),!u.suspended)+'</td><td class="actions">'+buttons+'</td><td>'+(u.role==='Seller'?escapeText(managers.get(u.manager)||'Unassigned'):'—')+'</td><td>'+escapeText(creators.get(u.createdBy)||'—')+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+mb(u.bytes)+'</td></tr>'
   }).join(''))
@@ -136,8 +136,39 @@ const serviceInfo={
   Meesho:['Meesho','Controls incoming signed order imports.','Set MARKETPLACE_OWNER_ID and MEESHO_BRIDGE_SECRET (32+ characters).'],
   Domains:['Custom domains','Controls all custom portals and new domain requests. Pausing preserves approvals. Each hostname still needs verification and approval.','']
 }
+async function sellerServices(u,change={action:'summary'}){
+  const data=await api('api/seller-services',{target:u.id,...change})
+  const pop=el('popup')
+  const title=name=>serviceInfo[name][0]
+  pop.innerHTML='<h2>'+escapeText(u.name)+' · Services</h2><p>Saving replaces this seller’s settings and pauses the service. Unconfigured services follow platform defaults.</p>'+
+    (!data.ready?'<p>Set COMVAYU_SELLER_KEY in Railway to enable configuration.</p>':'')+
+    data.items.map(({name,saved,active,master})=>'<div class="row line"><div style="flex:1"><b>'+title(name)+'</b><br><small>'+
+      (!saved?'Use default':active?'Active':'Inactive')+(master?'':' · Master off')+'</small></div>'+
+      '<button data-edit="'+name+'" '+(!data.ready?'disabled':'')+'>⚙ Configure</button>'+
+      '<button data-toggle="'+name+'" '+(!saved||!active&&(!master||!data.ready)?'disabled':'')+'>'+(active?'Deactivate':'Activate')+'</button></div>').join('')+
+    '<p>Enable master switches under Settings → External services.</p><p role="alert"></p><button id="done">Close</button>'
+  el('done').onclick=()=>pop.close()
+  if(!pop.open)pop.showModal()
+  for(const item of data.items){
+    const {name,fields,active}=item
+    pop.querySelector('[data-toggle="'+name+'"]').onclick=async e=>{
+      e.target.disabled=true
+      try{await sellerServices(u,{name,action:active?'deactivate':'activate'})}
+      catch(err){pop.querySelector('[role=alert]').textContent=err.message;e.target.disabled=false}
+    }
+    pop.querySelector('[data-edit="'+name+'"]').onclick=()=>{
+      const hint={Domains:'Primary business only. Verify DNS in Branding, connect the hostname in Railway and approve in Settings.',
+        Razorpay:'Customer payment alerts only. Subscribe to payment.captured and payment.failed. Platform billing stays separate.',
+        Meesho:'Use a unique signing secret of at least 32 characters for this seller’s bridge.'}
+      const url=['Razorpay','Meesho'].includes(name)?'<p style="overflow-wrap:anywhere">'+location.origin+'/api/partners/'+name.toLowerCase()+'/'+u.id+'</p>':''
+      dialog(u.name+' · '+title(name),'<p>'+ (hint[name]||'Enter all values. Saved credentials cannot be displayed.')+'</p>'+url+
+        fields.map(k=>'<label>'+k+'<input required maxlength="4096" autocomplete="new-password" type="'+(/hostname|EMAIL_FROM|_ID$/.test(k)?'text':'password')+'" name="'+k+'"></label>').join(''),
+        'Save inactive',f=>sellerServices(u,{name,action:'save',values:Object.fromEntries(f)}))
+    }
+  }
+}
 function externalServices(){
-  return '<article id="serviceControls"><h2>External services</h2><p>Store credentials in Railway. Setup checks configuration only. Changes take effect without a redeploy.</p>'+
+  return '<article id="serviceControls"><h2>External services</h2><p>Master switches apply to every seller. Configure individual accounts under Users → Services. Setup checks configuration only. Changes take effect without a redeploy.</p>'+
     Object.entries(state.services).map(([key,s])=>{
       const [label,description,setup]=serviceInfo[key]
       const paused=['Amazon','Flipkart','Meesho'].includes(key)&&(!state.settings.polling||state.settings.maintenance)
@@ -267,6 +298,7 @@ el('content').onclick=async e=>{
     return api('api/domain',{id:b.id,hostname:b.hostname,approve:!b.approved}).then(loadState).catch(error)
   }
   const {user,action}=e.target.dataset
+  if(action==='services')return sellerServices(state.users.find(x=>x.id===user)).catch(error)
   if(action==='billing')return showBilling(state.users.find(x=>x.id===user)).catch(error)
   if(action)return accountAction(state.users.find(x=>x.id===user),action).catch(error)
   const u=state.users.find(x=>x.id===e.target.dataset.edit)

@@ -25,6 +25,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
     return r
   }
   const cookie=r=>r.headers.get('set-cookie').split(';')[0]
+  process.env.COMVAYU_SELLER_KEY=require('node:crypto').randomBytes(32).toString('hex')
   const password='test-only-passphrase'
   const owner={name:'owner'+Date.now(),password,invite:'invite'}
   const seller={name:'seller'+Date.now(),password,invite:'invite'}
@@ -55,6 +56,21 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await call('/super-admin/login',403,'',seller)
   await call('/super-admin/api/overview',401,sc)
   const target=(await get()).users.find(u=>u.name===seller.name).id
+  {
+    const path='/super-admin/api/seller-services'
+    const request=(action,values,status=200)=>call(path,status,admin,{target,name:'Meesho',action,values})
+    await call(path,401,sc,{target,action:'summary'})
+    await request('save',{MEESHO_BRIDGE_SECRET:'short'},400)
+    const fixture='private-seller-signing-secret-123456'
+    const saved=await (await request('save',{MEESHO_BRIDGE_SECRET:fixture})).json()
+    assert.equal(saved.items.length,6)
+    assert.ok(!JSON.stringify(saved).includes(fixture))
+    assert.equal(saved.items.find(r=>r.name==='Meesho').active,false)
+    await request('activate')
+    await call('/api/partners/meesho/'+target,400,'',{})
+    await request('deactivate')
+    await call('/api/partners/meesho/'+target,404,'',{})
+  }
   const servicePath='/super-admin/api/service'
   const toggle=(name,active,status=200)=>call(servicePath,status,admin,{name,active})
   assert.ok(state.services.Resend.active&&state.services.Razorpay.active&&state.services.Meesho.active)

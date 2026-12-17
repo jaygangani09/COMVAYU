@@ -1,5 +1,5 @@
 const {timingSafeEqual}=require('node:crypto')
-module.exports=async function administration({branding,notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder}){
+module.exports=async function administration({vault,branding,notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder}){
   await sql('ALTER TABLE cv_users ADD COLUMN IF NOT EXISTS access_policy jsonb')
   const reserved=(process.env.COMVAYU_ADMIN_USER||'').trim().toLowerCase()
   // This internal name cannot pass seller registration or seller login validation.
@@ -54,13 +54,17 @@ module.exports=async function administration({branding,notifications,billing,sql
   if(root)await sql("UPDATE cv_users SET access_policy=coalesce(access_policy,'{}')||jsonb_build_object('services',$1::jsonb) WHERE id=$2 AND access_policy->'services' IS NULL",JSON.stringify(configured),root)
   async function services(q=sql){
     const flags=root?(await q("SELECT access_policy->'services' AS flags FROM cv_users WHERE id=$1",root)).rows[0]?.flags:configured
-    return Object.fromEntries(Object.entries(configured).map(([name,ready])=>[name,{ready,active:ready&&flags?.[name]===true}]))
+    const saved=new Set((await q('SELECT DISTINCT service FROM cv_seller_services')).rows.map(r=>r.service))
+    return Object.fromEntries(Object.entries(configured).map(([name,platform])=>{
+      const ready=platform||saved.has(name)
+      return [name,{ready,active:ready&&flags?.[name]===true}]
+    }))
   }
   async function service(name,q){return (await services(q))[name].active}
   async function setService(id,data){
     const {name,active}=data||{}
     check(typeof name==='string'&&Object.hasOwn(configured,name)&&typeof active==='boolean',400,'Choose a service and action.')
-    check(!active||configured[name],409,'Complete setup in Railway before activation.')
+    check(!active||(await services())[name].ready,409,'Configure a seller or platform credentials before activation.')
     return locked(id,async(_,q)=>{
       const current=await services(q)
       if(current[name].active===active)return {ok:true}
@@ -333,13 +337,14 @@ module.exports=async function administration({branding,notifications,billing,sql
     }
     check(id===root,403,'Super Admin access required.')
     check(req.method==='POST',404,'Not found')
-    const data=await body(req,4096)
+    const data=await body(req,32000)
     if(endpoint==='POST /admin/api/service')return send(await setService(id,data))
     if(endpoint==='POST /admin/api/domain')return send(await branding.review(id,data))
-    if(endpoint==='POST /admin/api/billing'){
+    if(['POST /admin/api/billing','POST /admin/api/seller-services'].includes(endpoint)){
       check(typeof data?.target==='string'&&/^[1-9]\d{0,17}$/.test(data.target)&&data.target!==root,403,'Choose a seller.')
       const account=await one('SELECT id,name,access_policy FROM cv_users WHERE id=$1',data.target)
       check(account&&profile(account).role==='Seller'&&!profile(account).archived,403,'Choose a seller.')
+      if(endpoint.endsWith("/seller-services"))return send(await vault.manage(id,data,branding,services,profile))
       return send(await billing.manage(data.target,data,id))
     }
     if(endpoint==='POST /admin/api/manage')return send(await manage(data,id))

@@ -3,7 +3,7 @@ const {resolveTxt}=require('node:dns').promises
 const {isIP}=require('node:net')
 const canonical='comvayu-production.up.railway.app'
 const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-module.exports=async function branding({service,sql,one,check,body,token,redis,hash,audit,lookup=resolveTxt}){
+module.exports=async function branding({vault,service,sql,one,check,body,token,redis,hash,audit,lookup=resolveTxt}){
   const setup=()=>sql(`ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS branding jsonb;
     ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS hostname text;
     ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS challenge text;
@@ -16,12 +16,13 @@ module.exports=async function branding({service,sql,one,check,body,token,redis,h
       AND NOT coalesce((u.access_policy->>'archived')::boolean,false)
       AND NOT coalesce((u.access_policy->>'staff')::boolean,false)
       AND NOT coalesce((u.access_policy->>'auditor')::boolean,false)`
+  const allowed=async owner=>await service('Domains')&&(await vault.get(owner,'Domains'))!==false
   async function resolve(host){
     if(mainHost(host))return null
     check(await service('Domains'),404,'Domain unavailable.')
-    const b=await one(`SELECT b.id,b.name,b.branding,b.hostname,b.challenge FROM cv_businesses b JOIN cv_users u ON u.id=b.owner
+    const b=await one(`SELECT b.owner,b.id,b.name,b.branding,b.hostname,b.challenge FROM cv_businesses b JOIN cv_users u ON u.id=b.owner
       WHERE b.hostname=$1 AND ${active} AND ${eligible}`,host)
-    check(b,404,'Domain unavailable.')
+    check(b&&await allowed(b.owner),404,'Domain unavailable.')
     return b
   }
   const validHost=h=>typeof h==='string'&&h.length<=240&&h.includes('.')&&!mainHost(h)&&!isIP(h)&&
@@ -45,10 +46,10 @@ module.exports=async function branding({service,sql,one,check,body,token,redis,h
     FROM cv_businesses b JOIN cv_users u ON u.id=b.owner WHERE hostname IS NOT NULL ORDER BY verified DESC NULLS LAST`)).rows
   async function review(actor,data){
     check(typeof data.id==='string'&&/^[1-9]\d{0,17}$/.test(data.id)&&typeof data.approve==='boolean',400,'Invalid domain decision.')
-    const b=await one('SELECT id,hostname,challenge,verified FROM cv_businesses WHERE id=$1',data.id)
+    const b=await one('SELECT owner,id,hostname,challenge,verified FROM cv_businesses WHERE id=$1',data.id)
     check(b?.hostname&&b.hostname===data.hostname,409,'Domain changed. Refresh settings.')
     if(data.approve){
-      check(await service('Domains'),409,'Custom domains are disabled.')
+      check(await allowed(b.owner),409,'Custom domains are disabled.')
       check(b.verified,409,'Owner verification is required.')
       await verify(b)
     }
@@ -58,9 +59,9 @@ module.exports=async function branding({service,sql,one,check,body,token,redis,h
     return {ok:true}
   }
   async function view(actor,business){
-    const b=business?await one('SELECT branding,hostname,('+active+') AS active FROM cv_businesses WHERE id=$1',business.id):
-      await one('SELECT branding,hostname,('+active+') AS active FROM cv_businesses WHERE owner=$1 AND original',actor.id)
-    return {theme:b?.branding||null,domain:b?.active&&await service('Domains')?b.hostname:null}
+    const b=business?await one('SELECT owner,branding,hostname,('+active+') AS active FROM cv_businesses WHERE id=$1',business.id):
+      await one('SELECT owner,branding,hostname,('+active+') AS active FROM cv_businesses WHERE owner=$1 AND original',actor.id)
+    return {theme:b?.branding||null,domain:b?.active&&await allowed(b.owner)?b.hostname:null}
   }
   function validateTheme(t){
     check(typeof t?.name==='string'&&t.name.trim()&&t.name.length<=36&&typeof t.tagline==='string'&&t.tagline.length<=120&&!/[\x00-\x1f<>]/.test(t.name+t.tagline),400,'Enter a display name and plain text tagline.')
@@ -80,7 +81,7 @@ module.exports=async function branding({service,sql,one,check,body,token,redis,h
     const role=(await teams.resolve(actor,id)).role
     const read=()=>one('SELECT id,hostname,challenge,branding,verified,approved,('+active+') AS active FROM cv_businesses WHERE id=$1',id)
     const data=req.method==='POST'?await body(req,240000):null
-    const domainsEnabled=await service('Domains')
+    const domainsEnabled=await allowed((await one('SELECT owner FROM cv_businesses WHERE id=$1',id)).owner)
     if(['code','domain','verify'].includes(data?.action))check(domainsEnabled,403,'Custom domains are disabled.')
     if(data?.action==='code'){
       const b=await read()
@@ -136,5 +137,5 @@ module.exports=async function branding({service,sql,one,check,body,token,redis,h
         }catch(err){document.querySelector('[role=alert]').textContent=err.message}
       }</script></html>`
   }
-  return {setup,resolve,review,list,view,manage,redeem,login,refresh}
+  return {validHost,setup,resolve,review,list,view,manage,redeem,login,refresh}
 }

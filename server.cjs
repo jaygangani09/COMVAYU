@@ -147,6 +147,12 @@ async function createApp(folder,invite,secure=true,lookup){
     Flipkart:!!(account&&env.FLIPKART_APP_ID&&env.FLIPKART_APP_SECRET),
     Meesho:!!(account&&env.MEESHO_BRIDGE_SECRET?.length>=32)
   }
+  async function market(account,name){
+    if(!await service(name))return false
+    const custom=await vault.get(account,name)
+    return custom===null?account===env.MARKETPLACE_OWNER_ID&&enabled[name]&&env:custom
+  }
+  function connection(account){
   const statusKey='cv:market:'+account
   const status=(name,message)=>redis.hSet(statusKey,name,message+' · '+new Date().toISOString().slice(0,16)+' UTC')
   async function stage(name,batch){
@@ -164,7 +170,7 @@ async function createApp(folder,invite,secure=true,lookup){
     await status(name,(batch.orders||[]).length+' lines · '+(batch.offers||[]).length+' offers')
   }
   async function sync(){
-    if(!(enabled.Amazon||enabled.Flipkart))return
+
     const config=await administration.settings()
     if(config.maintenance||!config.polling)return
     const gates=await administration.services()
@@ -177,11 +183,12 @@ async function createApp(folder,invite,secure=true,lookup){
       try{await stage(name,await read())}
       catch{await status(name,'Sync failed · check credentials, data and capacity')}
     }
-    if(gates.Flipkart.active)await run('Flipkart',()=>markets.flipOrders(env,from))
-    if(gates.Amazon.active&&await service('Amazon')){
+    const flip=await market(account,'Flipkart'),amazon=await market(account,'Amazon')
+    if(flip)await run('Flipkart',()=>markets.flipOrders(flip,from))
+    if(amazon){
       let headers
       await run('Amazon',async()=>{
-        headers=await markets.amazonToken(env)
+        headers=await markets.amazonToken(amazon)
         return markets.amazonOrders(headers,from)
       })
       const skus=[...new Set((owner.workspace?.[1]||[]).filter(p=>p.Marketplace==='Amazon'&&p.SKU.trim()).map(p=>p.SKU.trim()))]
@@ -190,7 +197,7 @@ async function createApp(folder,invite,secure=true,lookup){
         const batch=skus.slice(start).concat(skus.slice(0,start)).slice(0,15)
         let failed=0,offers=[]
         for(const sku of batch){
-          if(!await service('Amazon'))return
+          if(!await market(account,'Amazon'))return
           try{offers.push(...(await markets.amazonOffers(headers,[sku])).offers)}catch{failed++}
           await new Promise(resolve=>setTimeout(resolve,1100))
         }
@@ -200,9 +207,17 @@ async function createApp(folder,invite,secure=true,lookup){
       }
     }
   }
+  return {sync,stage,statusKey}
+  }
+  async function sync(){
+    const ids=new Set((await sql("SELECT DISTINCT owner FROM cv_seller_services WHERE enabled AND service IN ('Amazon','Flipkart')")).rows.map(r=>r.owner))
+    if(account)ids.add(account)
+    for(const id of ids)await connection(id).sync()
+  }
   async function workspace(user){
+    const account=user.id,statusKey='cv:market:'+account
     const state=await one('SELECT name,revision,workspace AS data,market_feed FROM cv_users WHERE id=$1',user.id)
-    if(state.market_feed&&user.id===account){
+    if(state.market_feed){
       await locked(account,async(current,query)=>{
         const feed=(await query('SELECT market_feed FROM cv_users WHERE id=$1',account)).rows[0].market_feed
         state.data=JSON.parse(current.workspace)
@@ -218,11 +233,11 @@ async function createApp(folder,invite,secure=true,lookup){
     }
     delete state.market_feed
     const active={}
-    if(user.id===account){
-      const gates=await administration.services(),cfg=await administration.settings()
-      for(const name of Object.keys(enabled))active[name]=gates[name].active&&cfg.polling&&!cfg.maintenance
+    {
+      const cfg=await administration.settings()
+      for(const name of Object.keys(enabled))active[name]=!!await market(account,name)&&cfg.polling&&!cfg.maintenance
     }
-    state.marketplaces={owner:user.id,enabled:active,results:user.id===account?await redis.hGetAll(statusKey):{}}
+    state.marketplaces={owner:user.id,enabled:active,results:await redis.hGetAll(statusKey)}
     return state
   }
 
@@ -263,11 +278,12 @@ async function createApp(folder,invite,secure=true,lookup){
   let busy=0
   const backupHealth={state:process.env.CV_BACKUP_BUCKET?'Checking':'Not configured',verified:null}
 
+  const vault=await require('./seller-services.cjs')({sql,check,locked,token})
   const service=(name,q)=>administration.service(name,q)
-  const notifications=await require('./notifications.cjs')({service,sql,one,redis,check,body,locked})
+  const notifications=await require('./notifications.cjs')({vault,service,sql,one,redis,check,body,locked})
   const billing=await require('./billing.cjs')({service,notifications,sql,one,redis,locked,check,body})
-  const branding=await require('./branding.cjs')({service,sql,one,check,body,token,redis,hash,audit,lookup})
-  const administration=await require('./admin.cjs')({branding,notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
+  const branding=await require('./branding.cjs')({vault,service,sql,one,check,body,token,redis,hash,audit,lookup})
+  const administration=await require('./admin.cjs')({vault,branding,notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
   const teams=await require('./teams.cjs')({notifications,billing,sql,one,token,check,body,locked,root:administration.root})
   await branding.setup()
   const integrations=await require('./integrations.cjs')({sql,one,redis,check,body,token,hash,locked,teams,valid,notifications,administration})
@@ -317,14 +333,32 @@ async function createApp(folder,invite,secure=true,lookup){
       const sid=hash(req.headers.cookie?.match(/(?:^|; *)cv_session=([a-f0-9]{64})(?:;|$)/)?.[1]||'')
       const cookie=(v,age)=>res.setHeader('Set-Cookie','cv_session='+v+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''))
 
-      if(route==='POST /api/partners/meesho'){
-        check(enabled.Meesho&&await service('Meesho'),404,'Unavailable')
+      const payment=route.match(/^POST \/api\/partners\/razorpay\/([1-9]\d{0,17})$/)
+      if(payment){
+        const id=payment[1],config=await service('Razorpay')&&await vault.get(id,'Razorpay')
+        check(config,404,'Unavailable')
+        const raw=await body(req,250000,true),sig=req.headers['x-razorpay-signature']||''
+        const {createHmac,timingSafeEqual}=require('node:crypto')
+        check(/^[a-f0-9]{64}$/.test(sig)&&timingSafeEqual(Buffer.from(sig,'hex'),createHmac('sha256',config.RAZORPAY_WEBHOOK_SECRET).update(raw).digest()),403,'Invalid signature.')
+        const event=JSON.parse(raw),p=event.payload?.payment?.entity
+        if(['payment.captured','payment.failed'].includes(event.event)){
+          check(/^pay_[A-Za-z0-9]+$/.test(p?.id)&&Number.isSafeInteger(p.amount)&&/^[A-Z]{3}$/.test(p.currency),400,'Invalid payment.')
+          await notifications.add(sql,id,'Payments',event.event==='payment.captured'?'Customer payment captured':'Customer payment failed',p.id+' · '+p.currency+' '+p.amount+' minor units','customer:'+id+':'+event.event+':'+p.id)
+        }
+        return send({ok:true})
+      }
+      const bridge=route.match(/^POST \/api\/partners\/meesho(?:\/([1-9]\d{0,17}))?$/)
+      if(bridge){
+        const account=bridge[1]||env.MARKETPLACE_OWNER_ID
+        const creds=account&&await market(account,'Meesho')
+        check(creds,404,'Unavailable')
+        const {stage,statusKey}=connection(account)
         const config=await administration.settings()
         check(config.polling&&!config.maintenance&&await one("SELECT id FROM cv_users WHERE id=$1 AND NOT coalesce((access_policy->>'suspended')::boolean,false)",account),503,'Imports paused')
         const sig=req.headers['x-signature']
         let batch
         const raw=await body(req,250000,true)
-        try{batch=markets.partner(env.MEESHO_BRIDGE_SECRET,req.headers['x-timestamp'],sig,raw)}
+        try{batch=markets.partner(creds.MEESHO_BRIDGE_SECRET,req.headers['x-timestamp'],sig,raw)}
         catch{check(false,400,'Invalid signed feed')}
         check(await redis.set(statusKey+':seen:'+sig,'1',{NX:true,EX:610}),409,'Duplicate feed')
         try{await stage('Meesho',batch)}catch(e){await redis.del(statusKey+':seen:'+sig);throw e}
@@ -544,7 +578,7 @@ async function createApp(folder,invite,secure=true,lookup){
       send({error:e.status?e.message:'Unable to complete request.'})
     }
   })
-  if(enabled.Amazon||enabled.Flipkart){
+  if(enabled.Amazon||enabled.Flipkart||env.COMVAYU_SELLER_KEY){
     const poll=()=>sync().catch(()=>console.warn('Marketplace poll interrupted'))
     const timer=setInterval(poll,900000)
     server.once('listening',poll)
