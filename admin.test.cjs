@@ -24,7 +24,11 @@ test('admin separation, account permissions, invitations, maintenance and browse
       assert.equal(options.headers.Authorization,'Basic '+Buffer.from('rzp_test_platform:mock').toString('base64'))
       return Response.json({id:'plan_scoped',period:'monthly',interval:1,item:{amount:12345,currency:'INR'}})
     }
-    if(url==='https://api.openai.com/v1/chat/completions'){
+    if(url==='https://api.openai.com/v1/images/generations'){
+      assert.equal(options.headers.Authorization,'Bearer mock-image-credential')
+      return Response.json({data:[{b64_json:Buffer.from([255,216,255,255,217]).toString('base64')}]})
+    }
+    if(url==='https://api.openai.com/v1/chat/completions'||url==='https://api.cloudflare.com/client/v4/accounts/'+'a'.repeat(32)+'/ai/v1/chat/completions'){
       assert.equal(options.headers.Authorization,'Bearer mock-text-credential')
       return Response.json({choices:[{message:{content:JSON.stringify({Title:'Cup',Description:'Blue cup'})}}]})
     }
@@ -114,7 +118,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
     const config=(name,action,values)=>call(path,200,admin,{target,name,action,values})
     const revision=(await (await call('/api/workspace',200,sc)).json()).revision
     const generate=(task,quote)=>fetch(url+'/api/ai',{method:'POST',headers:{cookie:sc,'X-Comvayu':'1','If-Match':revision},body:JSON.stringify({task,input:'cup',confirmed:true,...quote})})
-    for(const [name,task,Provider,Key] of [['AIText','listing','OpenAI','mock-text-credential'],['AIImage','image','Cloudflare','mock-image-credential']]){
+    for(const [name,task,Provider,Key] of [['AIText','listing','OpenAI','mock-text-credential'],['AIImage','image','Cloudflare','mock-image-credential'],['AIText','listing','Cloudflare','mock-text-credential'],['AIImage','image','OpenAI','mock-image-credential']]){
       await config(name,'save',{Provider,Account:'a'.repeat(32),Key,Rate:'1.25'})
       assert.equal((await generate(task,{})).status,403)
       await config(name,'activate')
@@ -126,7 +130,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
       assert.equal((await generate(task,options[prop])).status,200)
       await config(name,'deactivate')
     }
-    assert.equal((await (await call('/api/billing',200,sc)).json()).usageAI.reduce((n,r)=>n+Number(r.total),0),250)
+    assert.equal((await (await call('/api/billing',200,sc)).json()).usageAI.reduce((n,r)=>n+Number(r.total),0),500)
     await call('/api/partners/meesho/'+target,404,'',{})
   }
   const servicePath='/super-admin/api/service'

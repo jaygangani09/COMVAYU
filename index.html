@@ -532,7 +532,7 @@ function forecastSettings(){
 async function forecastAI(index){
   const x=salesPlan(forecastDays).rows[index]
   const input=JSON.stringify({days:forecastDays,deliveredUnits28Days:x.units,priorUnits28Days:x.previous,sellingDays:x.dates.size,available:x.counted?x.stock.available:null,scheduled:x.incoming,excluded:x.excluded,projectedUnits:x.demand??null,suggestedUnits:x.need??null,timingRisk:!!x.gap,previousWeekForecast:x.predicted??null,previousWeekActual:x.actual,action:x.action})
-  show('AI forecast review','<p>'+E(x.p.Product)+' · '+E(x.action)+'</p><p>Private Ollama receives these summary figures only. Verify the advice before using it.</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+E(JSON.stringify(JSON.parse(input),null,2))+'</pre><button id="runForecastAI" class="primary">Generate review</button><div role="status" id="forecastAdvice"></div>')
+  show('AI forecast review','<p>'+E(x.p.Product)+' · '+E(x.action)+'</p><p>The configured AI provider receives these summary figures only. Verify the advice before using it.</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+E(JSON.stringify(JSON.parse(input),null,2))+'</pre><button id="runForecastAI" class="primary">Generate review</button><div role="status" id="forecastAdvice"></div>')
   const out=document.getElementById('forecastAdvice'),run=document.getElementById('runForecastAI')
   run.onclick=async()=>{
     run.disabled=true
@@ -540,7 +540,9 @@ async function forecastAI(index){
     try{
       await cloud.queue
       if(cloud.failed)throw Error('Resolve unsaved changes first.')
-      const result=await cloud.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':cloud.revision},body:JSON.stringify({task:'forecast',input})})
+      const quote=(await cloud.request('/api/ai')).textQuote
+      if(!consentAI(quote,false)){out.textContent='Review cancelled.';return}
+      const result=await cloud.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':cloud.revision},body:JSON.stringify({task:'forecast',input,confirmed:!!quote,...quote})})
       if(!out.isConnected)return
       out.innerHTML=Object.entries(result.draft).map(([k,v])=>'<h3>'+E(k)+'</h3><p>'+E(v)+'</p>').join('')
       if(!d[6].some(t=>t.forecast&&t.Status!=='Done'&&t['Product reference']===x.p.id)){
