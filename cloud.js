@@ -425,10 +425,11 @@ cloud.openStudio=function(batch=false){
   function directPrice(){
     if(task.value!=='direct'||!offer)return
     const n=count.valueAsNumber,q=offer.imageQuote,left=offer.remainingImages
-    const unavailable=offer.image===false||q===false
+    const unavailable=offer.image===false||q===false||offer.analysis===false||offer.textQuote===false
     send.disabled=loading||unavailable||!count.checkValidity()||n>left
     send.textContent='Generate images'
-    summary.textContent=unavailable?'Image creation is disabled.':left+' remaining today · '+(q?q.provider+' · ₹'+((Number.isInteger(n)&&n>0&&n<=6?n:0)*q.paise/100).toFixed(2)+' if all succeed':offer.globalAI?'Included at ₹0':'Provider charges may apply')+(n>left?' · Reduce the count to continue.':'')
+    const analysis=offer.textQuote?.paise??0,images=q?.paise??0
+    summary.textContent=unavailable?'Photo analysis and image creation must both be enabled.':left+' images remaining today · 1 photo analysis + '+(Number.isInteger(n)?n:0)+' images · '+(offer.globalAI?'Included at ₹0':'₹'+(analysis/100).toFixed(2)+' analysis + ₹'+(images/100).toFixed(2)+' per image · ₹'+((analysis+images*(count.checkValidity()?n:0))/100).toFixed(2)+' if all succeed')+(n>left?' · Reduce the count to continue.':'')
   }
   const loadDirect=async()=>{
     const key=++version
@@ -446,22 +447,28 @@ cloud.openStudio=function(batch=false){
   count.addEventListener('input',directPrice)
   const directBatch=async()=>{
     if(!photo||!offer||send.disabled)return
-    const n=count.valueAsNumber,reference=photo,prior=offer.imageQuote
+    const n=count.valueAsNumber,reference=photo,prior=offer.imageQuote,priorText=offer.textQuote
     lock(true)
     status.textContent='Preparing images…'
-    const angles=['Front view on white','Three-quarter view','Close-up of visible details','Side view','Overhead view','Soft side lighting']
+
     let done=0
     try{
       await this.queue
       if(this.failed)throw Error('Resolve unsaved changes first.')
       offer=await this.request('/api/ai')
       const quote=offer.imageQuote
-      if(!offer.image||quote===false||n>offer.remainingImages||quote?.provider!==prior?.provider||quote?.paise!==prior?.paise)throw Error('Availability or pricing changed. Check the updated details.')
+      if(!offer.analysis||offer.textQuote?.provider!==priorText?.provider||offer.textQuote?.paise!==priorText?.paise||!offer.image||quote===false||n>offer.remainingImages||quote?.provider!==prior?.provider||quote?.paise!==prior?.paise)throw Error('Availability or pricing changed. Check the updated details.')
+      if(!form.isConnected||!modal.open)return
+      status.textContent=send.textContent='Analyzing product…'
+      const {shots}=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
+        task:'prepareImages',photo:reference,count:n,imageRate:quote?.paise??0,confirmed:true,...offer.textQuote
+      })})
+      if(shots?.length!==n)throw Error('Could not prepare your images.')
       for(let i=0;i<n;i++){
         if(!form.isConnected||!modal.open)return
         status.textContent=send.textContent='Generating '+(i+1)+' of '+n+'…'
         const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
-          task:'image',photo:reference,input:'Studio photograph of the supplied product. Preserve the original design, colors and markings. '+angles[i]+'.',confirmed:true,...quote
+          task:'image',photo:reference,shot:shots[i],confirmed:true,...quote
         })})
         if(!response.image)throw Error('No image returned.')
         const card=document.createElement('article')

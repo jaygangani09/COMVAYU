@@ -522,11 +522,40 @@ async function createApp(folder,invite,secure=true,lookup){
         const payload=await body(req,1600000)
         const policy=await billing.aiPolicy(user.id,user.access_policy)
         user.access_policy=policy.limits
+        const preparing=payload?.task==='prepareImages'
+        const ticketKey=t=>'cv:shot:'+user.id+':'+actor.id+':'+record+':'+hash(payload.photo).toString('hex')+':'+t
+        if(preparing){
+          const n=payload.count
+          check(Number.isInteger(n)&&n>=1&&n<=6&&typeof payload.photo==='string'&&payload.photo,400,'Choose 1–6 images and upload a product photo.')
+          const imageConfig=await aiConfig('AIImage',policy)
+          check(imageConfig!==false&&(imageConfig||ai.capabilities().image),403,'Image generation unavailable.')
+          check(Number(await redis.get('cv:ai:'+user.id+':images'))+n<=policy.limits.images,429,'Check your remaining image allowance.')
+          check(payload.imageRate===(imageConfig?.paise??0),409,'Image rate changed. Check the updated price.')
+          payload.task='photo'
+          payload.input='Analyze this product photo. Write '+n+' distinct commercial product photography prompts, each at most 40 words. Preserve visible features and markings, use different camera angles and lighting. Separate prompts with ||. No commentary or numbering.'
+        }else if(payload?.task==='image'&&payload.shot!==undefined){
+          check(typeof payload.photo==='string'&&typeof payload.shot==='string'&&/^[a-f0-9]{64}$/.test(payload.shot),400,'Invalid image reference.')
+          payload.input=await redis.getDel(ticketKey(payload.shot))
+          check(payload.input,409,'Image reference expired or already used. Start a new batch.')
+        }
         const kind=payload?.task==='image'?'AIImage':'AIText'
         const config=await aiConfig(kind,policy)
         const result=await ai.assist(redis,user,payload,check,config)
         await ai.record(sql,user.id,kind,config?.Provider||((payload.photo||kind==='AIImage')?'Cloudflare':'Ollama'),config?.paise??0,result)
         await audit(user.id,'AI request completed · '+(payload.task==='image'?'image':payload.photo?'analysis':'text'))
+        if(preparing){
+          const parts=result.answer.split(/\|\||\n+(?=\s*(?:\d+[.)]|Prompt \d+:))/i).map(s=>s.trim()).filter(Boolean)
+          check(parts.length,502,'No usable photo description returned.')
+          const angles=['Front view','Three-quarter view','Detail view','Side view','Overhead view','Soft side lighting']
+          const shots=Array.from({length:payload.count},()=>token())
+          const transaction=redis.multi()
+          shots.forEach((t,i)=>{
+            const description=(parts[i]||parts[0]).replace(/\s+/g,' ').slice(0,1800)
+            transaction.set(ticketKey(t),description+' '+angles[i]+'. Preserve the original product.',{EX:1800})
+          })
+          await transaction.exec()
+          return send({shots})
+        }
         return send(result)
       }
       if(route==='GET /purchases.js')return send(purchasesScript,'text/javascript; charset=utf-8')

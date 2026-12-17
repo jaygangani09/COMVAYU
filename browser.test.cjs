@@ -40,8 +40,9 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   let remaining=3
   const imagesSent=[]
   await p.route('**/api/ai',async route=>{
-    if(route.request().method()==='GET')return route.fulfill({json:{text:true,image:true,model:'mock',globalAI:true,remainingImages:remaining}})
+    if(route.request().method()==='GET')return route.fulfill({json:{text:true,image:true,analysis:true,model:'mock',globalAI:true,remainingImages:remaining}})
     sent=route.request().postDataJSON()
+    if(sent.task==='prepareImages')return route.fulfill({json:{shots:['first','second']}})
     if(sent.task==='photo'&&sent.input.startsWith('Test outage'))return route.fulfill({status:502,json:{error:'Temporary provider failure'}})
     if(sent.task==='image'){
       if(sent.input==='Rejected example')return route.fulfill({status:422,json:{error:'Cloudflare rejected shot 3030'}})
@@ -105,7 +106,8 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await field('How many images do you want?').fill('2')
   await click('Generate images')
   await visible('2 images ready. Download or save your favorites.')
-  assert.equal(imagesSent.length,2)
+  assert.deepEqual(imagesSent.map(s=>s.shot),['first','second'])
+  assert.ok(imagesSent.every(s=>!s.input))
   assert.equal(await p.locator('#studio article textarea').count(),0)
   assert.ok(imagesSent.every(s=>s.task==='image'&&s.photo&&s.confirmed))
   imagesSent.length=0

@@ -16,7 +16,12 @@ test('admin separation, account permissions, invitations, maintenance and browse
   t.after(()=>{global.fetch=realFetch})
   global.fetch=async(url,options)=>{
     if(String(url)==='http://global-ai.invalid/api/chat')return Response.json({prompt_eval_count:17,eval_count:8,message:{content:JSON.stringify({Title:'Global',Description:'Free'})}})
+    if(String(url)==='https://api.cloudflare.com/client/v4/accounts/'+'b'.repeat(32)+'/ai/v1/chat/completions')return Response.json({choices:[{message:{content:'Private product description'}}]})
     if(String(url).startsWith('https://api.cloudflare.com/client/v4/accounts/'+'b'.repeat(32)+'/ai/run/')){
+      if(options.body instanceof FormData){
+        assert.match(options.body.get('prompt'),/Private product description/)
+        return Response.json({result:{image:'/9j/4AD/2Q=='}})
+      }
       assert.equal(options.headers.Authorization,'Bearer global-token')
       if(JSON.parse(options.body).prompt==='blocked')return Response.json({errors:[{code:3030,message:'Input prompt contains NSFW content private-data'}]},{status:400})
       if(JSON.parse(options.body).prompt==='bad input')return Response.json({errors:[{code:5001,message:'prompt length rejected private-data'}]},{status:400})
@@ -169,6 +174,14 @@ test('admin separation, account permissions, invitations, maintenance and browse
     assert.equal(Number(near.inputs),17)
     assert.equal(Number(near.outputs),8)
     assert.equal(Number(near.missing),6)
+    const photo='/9j/4AD/2Q=='
+    const prepared=await (await generate('prepareImages',{count:1,photo,imageRate:0})).json()
+    assert.deepEqual(Object.keys(prepared),['shots'])
+    const shot=prepared.shots[0]
+    assert.match(shot,/^[a-f0-9]{64}$/)
+    assert.equal((await generate('image',{shot,photo:photo+'A'})).status,409)
+    assert.equal((await generate('image',{shot,photo})).status,200)
+    assert.equal((await generate('image',{shot,photo})).status,409)
     await config('AIImage','deactivate')
     assert.equal((await generate('image',{})).status,403)
     delete process.env.OLLAMA_URL
