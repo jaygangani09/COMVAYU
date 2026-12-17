@@ -59,8 +59,8 @@ async function refresh(){
     accounts=data.users;writable=data.writable
     get('announce').hidden=!writable
     get('identity').textContent=data.name
-    const suspended=accounts.filter(a=>a.suspended).length
-    const metrics=[[writable?'Sellers you created':'Assigned sellers',accounts.length],['Enabled',accounts.length-suspended],['Suspended',suspended],['AI completions · 30 days',accounts.reduce((sum,x)=>sum+x.requests,0)]]
+    const suspended=accounts.filter(a=>a.suspended&&!a.review).length
+    const metrics=[[writable?'Sellers you created':'Assigned sellers',accounts.length],['Enabled',accounts.filter(a=>!a.suspended).length],['Suspended',suspended],['AI completions · 30 days',accounts.reduce((sum,x)=>sum+x.requests,0)]]
     get('cards').innerHTML=metrics.map(([title,n])=>'<article>'+title+'<b>'+n+'</b></article>').join('')
     render()
     recentActivity()

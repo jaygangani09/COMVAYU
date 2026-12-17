@@ -322,6 +322,7 @@ module.exports=async function administration({vault,branding,notifications,billi
       check(typeof creator==='string'&&/^[1-9]\d{0,17}$/.test(creator),400,'Invalid admin.')
       return send({events:await recentEvents(creator)})
     }
+    if(id===root&&endpoint==='GET /admin/api/request-count')return send(await one("SELECT count(*)::int AS count FROM cv_users WHERE access_policy->>'review'='waiting'"))
     if(endpoint==='GET /admin/api/events')return send({events:await recentEvents()})
     if(endpoint==='GET /admin/api/overview'){
       const users=await sql(`SELECT u.id,u.name,u.access_policy,

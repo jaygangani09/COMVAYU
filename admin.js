@@ -41,11 +41,11 @@ function listing(){
   }).join(''))
 }
 function setupDetails(result,pop){
-  pop.innerHTML='<h2>Account ready for setup</h2><p>Send these details privately. The code works once and expires in 24 hours.</p><label>Setup page<input readonly value="'+escapeText(location.origin+'/activate')+'"></label><label>Username<input readonly value="'+escapeText(result.name)+'"></label><label>Setup code<input readonly value="'+escapeText(result.code)+'"></label><button id="done">Done</button>'
+  pop.innerHTML='<h2>Account ready for setup</h2><p>Send these details privately. The code works once and expires in 24 hours. After setup, approve access in Requests.</p><label>Setup page<input readonly value="'+escapeText(location.origin+'/activate')+'"></label><label>Username<input readonly value="'+escapeText(result.name)+'"></label><label>Setup code<input readonly value="'+escapeText(result.code)+'"></label><button id="done">Done</button>'
   el('done').onclick=()=>pop.close()
 }
 function passwordFields(){
-  return '<div id="passwordFields"><label>Password<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label><label>Confirm password<input name="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label><p>Use 12–256 characters. The admin can sign in immediately at /admin.</p></div>'
+  return '<div id="passwordFields"><label>Password<input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label><label>Confirm password<input name="confirmPassword" type="password" autocomplete="new-password" required minlength="12" maxlength="256"></label><p>Use 12–256 characters. Approve the account in Requests before sign-in at /admin.</p></div>'
 }
 function checkedPassword(f){
   const value=f.get('password')
@@ -353,3 +353,12 @@ async function updateEvents(changed=false){
   }finally{if(feed.ticket===ticket&&lastFeed===feed)lastFeed=null}
 }
 setInterval(updateEvents,10000)
+setInterval(async()=>{
+  if(!admin||document.hidden||el('popup').open)return
+  try{
+    const {count}=await api('api/request-count')
+    const tab=document.querySelector('[data-tab="5"]')
+    if(tab)tab.textContent='Requests ('+count+')'
+    if(page===5&&count!==state.users.filter(u=>u.review==='waiting').length)await loadState()
+  }catch{}
+},15000)

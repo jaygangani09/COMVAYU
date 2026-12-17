@@ -479,7 +479,9 @@ test('admin separation, account permissions, invitations, maintenance and browse
     await login.close()
   }
   await call('/admin/login',403,'',{name:directName,password:tempPassword})
-  await review(directName)
+  await page.locator('[data-tab="5"]').click()
+  await click('Approve')
+  await page.getByText('No requests waiting.').waitFor()
   await signIn(directName)
   const direct=(await get()).users.find(x=>x.name===directName)
   assert.ok(!direct.pending&&!direct.suspended)
