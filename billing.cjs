@@ -107,7 +107,8 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
     if(!admin&&checkout)await Promise.all(Object.keys(plans).slice(1).flatMap(p=>cycles.map(async c=>{
       prices[p+c]=await price(p,c).catch(()=>null)
     })))
-    return {plan,plans,prices,history,payments,customerMode:active&&customer?customer.CUSTOMER_KEY_ID.split('_')[1]:null,mode:checkout?mode:'manual',
+    const usageAI=(await sql("SELECT kind,provider,count(*) AS count,sum(paise) AS total FROM cv_ai_usage WHERE owner=$1 AND created>=date_trunc('month',now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' GROUP BY kind,provider ORDER BY kind,provider",owner)).rows
+    return {usageAI,plan,plans,prices,history,payments,customerMode:active&&customer?customer.CUSTOMER_KEY_ID.split('_')[1]:null,mode:checkout?mode:'manual',
       limits:{...plans[plan],...aiLimits(plans[plan],usage.access_policy)},
       used:{text:Number(text),images:Number(images),businesses:Number(usage.businesses),seats:Number(usage.seats),storage:Number(usage.bytes)/1048576},
       subscription:sub&&{plan:sub.plan,cycle:sub.cycle,status:!sub.provider&&sub.plan!=='Free'&&plan==='Free'?'expired':sub.status,

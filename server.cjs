@@ -494,6 +494,14 @@ async function createApp(folder,invite,secure=true,lookup){
       if(route==='GET /api/ai'){
         const options=ai.capabilities()
         if(business?.role==='Viewer')return send({text:false,image:false})
+        for(const kind of ['text','image']){
+          const config=await vault.get(user.id,kind==='text'?'AIText':'AIImage')
+          if(config!==null){
+            options[kind]=!!config
+            if(kind==='text')options.model=config?config.Provider:'Disabled'
+            options[kind+'Quote']=config?{provider:config.Provider,paise:config.paise}:false
+          }
+        }
         if(user.access_policy?.text===0)options.text=false
         if(user.access_policy?.images===0)options.image=false
         return send(options)
@@ -502,7 +510,10 @@ async function createApp(folder,invite,secure=true,lookup){
         check(req.headers['if-match']===user.revision,409,'Reload the current account before generating.')
         const payload=await body(req,1600000)
         user.access_policy=billing.aiLimits(await billing.limits(user.id),user.access_policy)
-        const result=await ai.assist(redis,user,payload,check)
+        const kind=payload?.task==='image'?'AIImage':'AIText'
+        const config=await vault.get(user.id,kind)
+        const result=await ai.assist(redis,user,payload,check,config)
+        if(config)await sql('INSERT INTO cv_ai_usage(owner,kind,provider,paise) VALUES($1,$2,$3,$4)',user.id,kind,config.Provider,config.paise)
         await audit(user.id,'AI request completed · '+(payload.task==='image'?'image':payload.photo?'analysis':'text'))
         return send(result)
       }

@@ -1,5 +1,7 @@
 const crypto=require('node:crypto')
+const aiFields=['Provider','Account','Key','Rate']
 const fields={
+ AIText:aiFields,AIImage:aiFields,
  Razorpay:['CUSTOMER_KEY_ID','CUSTOMER_KEY_SECRET','CUSTOMER_WEBHOOK_SECRET','RAZORPAY_KEY_ID','RAZORPAY_KEY_SECRET','RAZORPAY_WEBHOOK_SECRET',...['BASIC','PRO','ENTERPRISE'].flatMap(p=>['MONTHLY','YEARLY'].map(c=>'RAZORPAY_PLAN_'+p+'_'+c))],
  Resend:['RESEND_API_KEY','COMVAYU_EMAIL_FROM'],
  Amazon:['AMAZON_CLIENT_ID','AMAZON_CLIENT_SECRET','AMAZON_REFRESH_TOKEN'],
@@ -7,6 +9,8 @@ const fields={
  Meesho:['MEESHO_BRIDGE_SECRET'],Domains:['hostname']
 }
 module.exports=async({sql,check,locked,token})=>{
+ await sql(`CREATE TABLE IF NOT EXISTS cv_ai_usage(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,owner bigint REFERENCES cv_users(id),kind text NOT NULL,provider text NOT NULL,paise integer NOT NULL,created timestamptz DEFAULT now());
+ CREATE INDEX IF NOT EXISTS cv_ai_owner ON cv_ai_usage(owner,created)`)
  const raw=process.env.COMVAYU_SELLER_KEY
  const key=/^[a-f0-9]{64}$/i.test(raw||'')?Buffer.from(raw,'hex'):null
  await sql(`CREATE TABLE IF NOT EXISTS cv_seller_services(
@@ -32,17 +36,24 @@ module.exports=async({sql,check,locked,token})=>{
  async function manage(root,{target,action,name,values},branding,services,profile){
   return locked(target,async(_,q)=>{
    const seller=profile((await q('SELECT id,access_policy FROM cv_users WHERE id=$1',target)).rows[0])
-   check(seller.role==='Seller'&&!seller.pending&&!seller.archived,403,'Choose a seller.')
+   check(seller.role==='Seller'&&!seller.pending&&!seller.review&&!seller.archived,403,'Choose a seller.')
    if(action!=='summary'){
     check(Object.hasOwn(fields,name)&&['save','activate','deactivate'].includes(action),400,'Invalid service action.')
     if(action!=='deactivate')check(key,503,'Seller encryption key unavailable.')
     if(action==='save'){
      const clean={}
      for(const k of fields[name]){
+      if(k==='Account'&&values?.Provider==='OpenAI')continue
       const v=values?.[k]
       if(name==='Razorpay'&&!v)continue
       check(typeof v==='string'&&v.trim()&&v.length<=4096&&!/[\r\n\0]/.test(v),400,'Check required fields.')
       clean[k]=v.trim()
+     }
+     if(fields[name]===aiFields){
+      check(['OpenAI','Cloudflare'].includes(clean.Provider)&&/^[!-~]{10,512}$/.test(clean.Key),400,'Check the provider and API key.')
+      check(clean.Provider==='OpenAI'||/^[a-f0-9]{32}$/i.test(clean.Account),400,'Enter a 32-character Cloudflare account ID.')
+      check(/^\d{1,5}(\.\d{1,2})?$/.test(clean.Rate),400,'Enter a nonnegative INR rate with up to two decimal places.')
+      clean.paise=Math.round(Number(clean.Rate)*100)
      }
      if(name==='Razorpay'){
       const customer=Object.keys(clean).some(k=>k.startsWith('CUSTOMER_'))
@@ -70,7 +81,7 @@ module.exports=async({sql,check,locked,token})=>{
      const row=(await q('SELECT config FROM cv_seller_services WHERE owner=$1 AND service=$2',target,name)).rows[0]
      check(row,409,'Configure first.')
      if(action==='activate'){
-      check((await services(q))[name].active,409,'Activate the platform switch in Settings first.')
+      check(fields[name]===aiFields||(await services(q))[name].active,409,'Activate the platform switch in Settings first.')
       try{open(target,name,row.config)}catch{check(false,409,'Replace credentials first.')}
      }
      await q('UPDATE cv_seller_services SET enabled=$3 WHERE owner=$1 AND service=$2',target,name,action==='activate')
@@ -78,11 +89,16 @@ module.exports=async({sql,check,locked,token})=>{
     if(name==='Resend'&&action!=='activate')await q('UPDATE cv_notifications SET delivery=NULL WHERE owner=$1 AND delivery IS NOT NULL',target)
     await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',root,'Seller #'+target+' · '+name+' · '+action)
    }
-   const rows=(await q('SELECT service,enabled FROM cv_seller_services WHERE owner=$1',target)).rows
+   const rows=(await q('SELECT service,enabled,config FROM cv_seller_services WHERE owner=$1',target)).rows
    const gates=await services(q)
    return {ready:!!key,items:Object.entries(fields).map(([name,fields])=>{
     const row=rows.find(r=>r.service===name)
-    return {name,fields,saved:!!row,active:!!row?.enabled,master:gates[name].active}
+    let info=''
+    if(row&&fields===aiFields)try{
+     const c=open(target,name,row.config)
+     info=c.Provider+' · ₹'+(c.paise/100).toFixed(2)+' each'
+    }catch{info='Replace key'}
+    return {name,fields,info,saved:!!row,active:!!row?.enabled,master:fields===aiFields||gates[name].active}
    })}
   })
  }

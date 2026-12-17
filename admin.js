@@ -129,6 +129,7 @@ function exportDirectory(){
 }
 
 const serviceInfo={
+  AIText:['AI text & photo analysis'],AIImage:['AI image generation'],
   Razorpay:['Razorpay','Controls new checkout. Existing renewals, issued links, invoices and cancellations remain with Razorpay.','Set the key ID, API secret, webhook secret, mode and at least one paid plan ID.'],
   Resend:['Resend','Controls verification and email delivery. Deactivation drops queued emails. In-app alerts continue.','Set RESEND_API_KEY and COMVAYU_EMAIL_FROM.'],
   Amazon:['Amazon','Controls order and competitor price polling.','Set MARKETPLACE_OWNER_ID, AMAZON_CLIENT_ID, AMAZON_CLIENT_SECRET and AMAZON_REFRESH_TOKEN.'],
@@ -138,12 +139,13 @@ const serviceInfo={
 }
 async function sellerServices(u,change={action:'summary'}){
   const data=await api('api/seller-services',{target:u.id,...change})
+  const bill=await api('api/billing',{target:u.id,action:'summary'})
   const pop=el('popup')
   const title=name=>serviceInfo[name][0]
-  pop.innerHTML='<h2>'+escapeText(u.name)+' · Services</h2><p>Saving replaces this seller’s settings and pauses the service. Unconfigured services follow platform defaults.</p>'+
+  pop.innerHTML='<h2>'+escapeText(u.name)+' · Services</h2><p>'+bill.plan+' · '+bill.limits.text+' text/hour · '+bill.limits.images+' images/day</p><p>Saving replaces this seller’s settings and pauses the service. Unconfigured services follow platform defaults.</p>'+
     (!data.ready?'<p>Set COMVAYU_SELLER_KEY in Railway to enable configuration.</p>':'')+
-    data.items.map(({name,saved,active,master})=>'<div class="row line"><div style="flex:1"><b>'+title(name)+'</b><br><small>'+
-      (!saved?'Use default':active?'Active':'Inactive')+(master?'':' · Master off')+'</small></div>'+
+    data.items.map(({name,saved,active,master,info})=>'<div class="row line"><div style="flex:1"><b>'+title(name)+'</b><br><small>'+
+      (info?escapeText(info)+' · ':'')+(!saved?'Use default':active?'Active':'Inactive')+(master?'':' · Master off')+'</small></div>'+
       '<button data-edit="'+name+'" '+(!data.ready?'disabled':'')+'>⚙ Configure</button>'+
       '<button data-toggle="'+name+'" '+(!saved||!active&&(!master||!data.ready)?'disabled':'')+'>'+(active?'Deactivate':'Activate')+'</button></div>').join('')+
     '<p>Enable master switches under Settings → External services.</p><p role="alert"></p><button id="done">Close</button>'
@@ -157,6 +159,11 @@ async function sellerServices(u,change={action:'summary'}){
       catch(err){pop.querySelector('[role=alert]').textContent=err.message;e.target.disabled=false}
     }
     pop.querySelector('[data-edit="'+name+'"]').onclick=()=>{
+      if(name==='AIText'||name==='AIImage'){
+        dialog(u.name+' · '+title(name),'<p>Saving pauses this feature until activated. The rate applies to every successful request within plan limits. Usage is recorded for manual billing.</p><label>Provider<select name="Provider"><option>Cloudflare</option><option>OpenAI</option></select></label><label id="cfId">Cloudflare account ID<input name="Account" autocomplete="off"></label><label>API key or Workers AI token<input type="password" required name="Key" autocomplete="new-password"></label><label>INR per result (0 for included)<input name="Rate" type="number" required min="0" max="99999.99" step="0.01" value="0"></label>','Save inactive',f=>sellerServices(u,{name,action:'save',values:Object.fromEntries(f)}))
+        pop.querySelector('select').onchange=e=>el('cfId').hidden=e.target.value==='OpenAI'
+        return
+      }
       const hint={Domains:'Primary business only. Verify DNS in Branding, connect the hostname in Railway and approve in Settings.',
         Razorpay:'Complete either section or both. Saving replaces both sections. Send payment.captured and payment.failed to the customer URL below. Send subscription events to /api/razorpay/webhook.',
         Meesho:'Use a unique signing secret of at least 32 characters for this seller’s bridge.'}
@@ -268,6 +275,7 @@ async function showBilling(u){
   const options=(items,value)=>items.map(x=>'<option '+(x===value?'selected':'')+'>'+x+'</option>').join('')
   const details='<p>Current plan · '+data.plan+'</p>'+(s?'<p>'+escapeText(s.status)+' · '+s.cycle+' · ends '+when(s.expires)+'<br>Next charge · '+when(s.renews)+'</p>':'')+
     Object.keys(data.used).map(k=>line(k,Number(data.used[k].toFixed(2))+' / '+data.limits[k])).join('')+
+    '<h3>AI usage this month · IST</h3>'+data.usageAI.map(r=>line(r.kind+' · '+r.provider+' × '+r.count,'₹'+(r.total/100).toFixed(2))).join('')+
     '<h3>Payments</h3>'+ (data.payments.map(p=>'<p>'+when(p.paid)+' · ₹'+(p.amount/100).toFixed(2)+' · '+escapeText(p.invoice||p.payment)+'</p>').join('')||'<p>No payments recorded.</p>')+
     '<h3>Recent terms</h3>'+data.history.map(h=>'<p>'+when(h.created)+' · '+h.plan+' · '+h.cycle+' · '+escapeText(h.status)+'</p>').join('')
   if(s?.managed&&s.stopping){

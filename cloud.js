@@ -181,14 +181,14 @@ cloud.assistant=async function(n,id){
       info=blocked?'Enter price, cost and fees in INR first. Use 0 for no fees.':pricePlan(r,id)
     }
     input.value=(image&&r.Prompt?r.Prompt:info).trim().slice(0,2600)
-    note.textContent=image?(settings.image?'Cloudflare Workers AI · FLUX.1 Schnell · Usage charges may apply. Only the text below is sent. Review the concept for accuracy before use.':'Cloudflare images are off. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in Railway.'):('Private Ollama · '+settings.model+' · Verify facts and marketplace requirements before saving.')
+    note.textContent=image?(settings.image?(settings.imageQuote?.provider||'Cloudflare Workers AI')+' · Usage charges may apply. Only the text below is sent. Review the concept for accuracy before use.':'Image generation is unavailable. Contact your administrator.'):('AI · '+settings.model+' · Verify facts and marketplace requirements before saving.')
     run.disabled=image?!settings.image:!settings.text
     if(task==='competitor'&&!peers.length){note.textContent='Save this product and add a linked competitor first.';run.disabled=true}
     if(task==='pricing'){
       run.disabled=blocked||!settings.text
-      note.textContent='Review the calculated price below. Ollama can explain the trade-offs. No store prices will change.'+(!settings.text?' Private AI is offline.':'')
+      note.textContent='Review the calculated price below. AI can explain the trade-offs. No store prices will change.'+(!settings.text?' Private AI is offline.':'')
     }
-    run.textContent=image?'Generate with Cloudflare':'Generate draft'
+    run.textContent=image?'Generate image':'Generate draft'
     output.replaceChildren()
   }
   select.onchange=configure
@@ -196,13 +196,14 @@ cloud.assistant=async function(n,id){
   run.onclick=async()=>{
     const task=select.value, image=task==='image'
     if(!input.value.trim()){output.textContent='Add product details first.';return}
-    if(image&&!confirm('Send the reviewed text to Cloudflare Workers AI for one concept image? Usage charges may apply.'))return
+    const quote=settings[image?'imageQuote':'textQuote']
+    if(!consentAI(quote,image))return
     run.disabled=select.disabled=input.disabled=true
     output.textContent='Generating… You can close the editor to discard the result.'
     try{
       await this.queue
       if(this.failed)throw Error('Resolve unsaved changes first.')
-      const result=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({task,input:input.value,confirmed:image})})
+      const result=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({task,input:input.value,confirmed:image||!!quote,...quote})})
       if(!box.isConnected||!modal.open)return
       const apply=document.createElement('button')
       apply.type='button'
@@ -261,6 +262,11 @@ cloud.assistant=async function(n,id){
   box.scrollIntoView({block:'nearest'})
 }
 
+function consentAI(quote,image){
+  if(quote===false){alert('This AI service is inactive.');return false}
+  if(quote)return confirm('Send this request and any attached photo to '+quote.provider+'? Successful result fee: ₹'+(quote.paise/100).toFixed(2)+' for the seller. Provider charges may also apply.')
+  return !image||confirm('Generate one image with Cloudflare? Usage charges may apply.')
+}
 cloud.openStudio=function(){
   show('AI assistant',`
     <form id="studio">
@@ -310,7 +316,7 @@ cloud.openStudio=function(){
     options.hidden=false
     skip.hidden=!photo
     el('.pick b').textContent=photo?'Replace product image':'Upload product image'
-    el('[data-privacy]').textContent='AI prompt sends '+(photo?'a resized copy of this photo and your instructions':'your instructions')+' to Cloudflare Workers AI. Usage charges may apply. Nothing is saved to your catalog.'
+    el('[data-privacy]').textContent='AI prompt sends '+(photo?'a resized copy of this photo and your instructions':'your instructions')+' to the configured AI provider. Usage charges may apply. Nothing is saved to your catalog.'
     task.value=photo?'':'image'
     task.disabled=!photo
     task.onchange()
@@ -368,7 +374,9 @@ cloud.openStudio=function(){
     e.preventDefault()
     if(loading||!task.value||!query.value.trim())return
     const image=task.value==='image'
-    if(image&&!confirm('Generate one image with Cloudflare? Usage charges may apply.'))return
+    let quote
+    try{quote=(await this.request('/api/ai'))[image?'imageQuote':'textQuote']}catch(e){status.textContent=e.message;return}
+    if(!consentAI(quote,image))return
     loading=file.disabled=skip.disabled=send.disabled=task.disabled=query.disabled=true
     status.textContent='Working on your request…'
     result.replaceChildren()
@@ -376,7 +384,7 @@ cloud.openStudio=function(){
       await this.queue
       if(this.failed)throw Error('Resolve unsaved changes and reload first.')
       const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
-        task:task.value,input:query.value.trim(),photo:photo?(image?photo:original):undefined,confirmed:true
+        task:task.value,input:query.value.trim(),photo:photo?(image?photo:original):undefined,confirmed:true,...quote
       })})
       if(!form.isConnected||!modal.open)return
       status.textContent='Review the result before using it.'
@@ -505,6 +513,7 @@ cloud.billing=async function(cycle='monthly'){
       metrics+'<p>Seats include pending invites per business. Account restrictions may lower AI limits.</p><hr>'+
       '<label>Billing cycle<select id="cycle" aria-label="Billing cycle"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>'+offers+
       (data.customerMode?'<h3>Customer payment link · '+E(data.customerMode)+'</h3><label>Amount in INR<input id="linkAmount" type="number" min="1" step="0.01"></label><button data-link>Create link</button><p id="linkResult" style="overflow-wrap:anywhere"></p>':'')+
+      '<h3>AI usage this month · IST</h3><p>Recorded for manual billing. No automatic debit.</p>'+data.usageAI.map(r=>'<p>'+E(r.kind)+' · '+E(r.provider)+' × '+r.count+' · '+money(Number(r.total))+'</p>').join('')+
       '<h3>Invoices and payments</h3>'+(payments||'<p>No payments recorded.</p>')+
       '<h3>Subscription history</h3>'+data.history.map(h=>'<p>'+date(h.created)+' · '+E(h.plan)+' · '+E(h.cycle)+' · '+E(h.status)+'</p>').join('')+
       '<p role="alert"></p><button data-refresh>Refresh billing</button></div>')
