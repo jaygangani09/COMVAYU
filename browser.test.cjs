@@ -41,6 +41,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await p.route('**/api/ai',async route=>{
     if(route.request().method()==='GET')return route.fulfill({json:{text:true,model:'mock'}})
     sent=route.request().postDataJSON()
+    if(sent.task==='photo'&&sent.input.startsWith('Test outage'))return route.fulfill({status:502,json:{error:'Temporary provider failure'}})
     if(sent.task==='image'){
       imagesSent.push(sent)
       return route.fulfill({json:{image:fixture.toString('base64')}})
@@ -101,6 +102,10 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await field('Upload product image').setInputFiles({name:'test.png',mimeType:'image/png',buffer:fixture})
   await field('How many images do you want?').fill('3')
   await click('Analyze product & draft prompts')
+  await field('Prompt 1').waitFor()
+  await field('Instructions').fill('Test outage')
+  await click('Analyze product & draft prompts')
+  await visible('Photo analysis failed. These are editable studio templates. Temporary provider failure')
   await field('Prompt 1').fill('Edited front view')
   await p.locator('#studio article input').nth(1).uncheck()
   await visible('2 selected · Cloudflare · Provider charges may apply')

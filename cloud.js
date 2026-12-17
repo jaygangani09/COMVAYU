@@ -4,8 +4,8 @@ const cloud={
   pending:0, failed:false, queue:Promise.resolve(), status:'Saved',
   async request(url,options={}){
     const response=await fetch(url,{...options,headers:{'X-Comvayu':'1',...(this.selection?{'X-Business':this.selection}:{}),...options.headers}})
-    const data=await response.json()
-    if(!response.ok)throw Error(data.error)
+    const data=await response.json().catch(()=>{throw Object.assign(Error('Server response unavailable (HTTP '+response.status+'). Please retry.'),{status:response.status})})
+    if(!response.ok)throw Object.assign(Error(data.error),{status:response.status})
     return data
   },
   async start(){
@@ -439,6 +439,7 @@ cloud.openStudio=function(batch=false){
     this.request('/api/ai').then(data=>{previewSettings=data;updatePrice()}).catch(err=>{price.textContent=err.message})
     status.textContent='Edit your prompts and select the images to create.'
     create.onclick=async()=>{
+      let activeCard
       const selected=cards.filter(c=>c.pick.checked&&!c.done)
       if(!selected.length||selected.some(c=>!c.field.value.trim())){status.textContent='Select at least one image and complete each prompt.';return}
       lock(true)
@@ -455,15 +456,23 @@ cloud.openStudio=function(batch=false){
         if(previous?.provider!==quote?.provider||previous?.paise!==quote?.paise||!form.isConnected||!modal.open)throw Error('Settings changed. Review the updated price and try again.')
         for(const [i,c] of selected.entries()){
           if(!form.isConnected||!modal.open)return
+          activeCard=c
+          c.out.textContent='Generating image '+c.index+'…'
+          c.out.scrollIntoView({block:'nearest'})
           status.textContent='Generating '+(i+1)+' of '+selected.length+'…'
           const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({task:'image',input:c.field.value.trim(),photo:photo||undefined,confirmed:true,...quote})})
           if(!response.image)throw Error('Image unavailable. Review your selection before retrying.')
+          c.out.replaceChildren()
           showImage(c.out,response,c.index)
+          activeCard=null
           c.pick.checked=false
           c.done=true
         }
         status.textContent='Images ready. Download or save your favorites.'
-      }catch(e){status.textContent=e.message}
+      }catch(e){
+        status.textContent=e.message
+        if(activeCard)activeCard.out.textContent=e.message+' Completed images are preserved. Select this shot to retry.'
+      }
       finally{
         lock(false)
         for(const c of cards)c.pick.disabled=c.field.disabled=!!c.done
@@ -491,7 +500,7 @@ cloud.openStudio=function(batch=false){
       await this.queue
       if(this.failed)throw Error('Resolve unsaved changes and reload first.')
       const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
-        task:task.value,input:query.value.trim()+(task.value==='photo'?' Analyze the visible product. Write '+n+' distinct short photo prompts for this same product. Separate prompts with || and no numbering.':''),photo:photo?(image?photo:original):undefined,confirmed:true,...quote
+        task:task.value,input:query.value.trim()+(task.value==='photo'?' Analyze the visible product. Write '+n+' distinct photo prompts of at most 40 words each for this same product. Separate prompts with || and no numbering.':''),photo:photo?(image?photo:original):undefined,confirmed:true,...quote
       })})
       if(!form.isConnected||!modal.open)return
       status.textContent='Review the result before using it.'
@@ -510,7 +519,13 @@ cloud.openStudio=function(batch=false){
         result.append(output,copy)
       }
       result.scrollIntoView({block:'nearest'})
-    }catch(err){status.textContent=err.message;status.scrollIntoView({block:'nearest'})}
+    }catch(err){
+      if(task.value==='photo'&&[502,504].includes(err.status)&&form.isConnected&&modal.open){
+        renderChoices('Use the supplied product photo as the exact reference. '+(query.value===examples.photo?'':query.value),n)
+        status.textContent='Photo analysis failed. These are editable studio templates. '+err.message
+      }else status.textContent=err.message
+      status.scrollIntoView({block:'nearest'})
+    }
     finally{loading=file.disabled=skip.disabled=send.disabled=query.disabled=false;task.disabled=!photo}
   }
 }

@@ -18,6 +18,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
     if(String(url)==='http://global-ai.invalid/api/chat')return Response.json({prompt_eval_count:17,eval_count:8,message:{content:JSON.stringify({Title:'Global',Description:'Free'})}})
     if(String(url).startsWith('https://api.cloudflare.com/client/v4/accounts/'+'b'.repeat(32)+'/ai/run/')){
       assert.equal(options.headers.Authorization,'Bearer global-token')
+      if(JSON.parse(options.body).prompt==='simulate failure')return Response.json({}, {status:503})
       return Response.json({result:{image:Buffer.from([255,216,255,255,217]).toString('base64')}})
     }
     if(url.startsWith('http://127.0.0.1:'))return realFetch(url,options)
@@ -144,6 +145,10 @@ test('admin separation, account permissions, invitations, maintenance and browse
     const free=await (await call('/api/ai',200,sc)).json()
     assert.ok(free.globalAI&&free.text&&free.image&&!free.textQuote&&!free.imageQuote)
     assert.equal((await (await generate('listing',{})).json()).draft.Title,'Global')
+    const rejected=await generate('image',{input:'simulate failure'})
+    assert.equal(rejected.status,502)
+    assert.match((await rejected.json()).error,/HTTP 503/)
+    assert.equal((await (await call('/api/ai',200,sc)).json()).remainingImages,free.remainingImages)
     assert.equal((await generate('image',{})).status,200)
     assert.equal((await generate('image',{})).status,200)
     const near=(await (await call('/super-admin/api/tokenizer',200,admin)).json()).items.find(x=>x.id===target)
