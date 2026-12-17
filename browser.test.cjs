@@ -129,6 +129,10 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await click('Generate selected images')
   await visible('Images ready. Download or save your favorites.')
   assert.equal(imagesSent.length,4)
+  remaining=0
+  await click('Analyze product & draft prompts')
+  await visible('Daily image limit reached. Try again after the daily reset.')
+  assert.ok(await p.getByRole('button',{name:'Generate selected images'}).isDisabled())
   await p.keyboard.press('Escape')
   await click('New request')
   assert.equal(await p.getByRole('dialog').getByRole('button',{name:/AI assistant|AI prompt/}).count(),0)

@@ -447,10 +447,14 @@ cloud.openStudio=function(batch=false){
       const remaining=previewSettings?.remainingImages
       if(Number.isInteger(remaining)){
         price.textContent+=' · '+remaining+' remaining today'
-        if(n>remaining)feedback.textContent=remaining?'Select up to '+remaining+' images by unchecking extra prompts.':'Daily image limit reached. Try again after the daily reset.'
+        if(remaining===0&&previewSettings.image!==false){
+          const reset=previewSettings.imageResetAt
+          price.textContent+=reset?' · Resets '+new Date(reset).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'}):''
+          if(n)feedback.textContent='Daily image limit reached. Try again after the daily reset.'
+        }else if(remaining>0&&n>remaining)feedback.textContent='Select up to '+remaining+' images by unchecking extra prompts.'
         else if(!loading&&feedback.textContent.startsWith('Select up to'))feedback.textContent=''
       }
-      create.disabled=!previewSettings||previewSettings.image===false||quote===false||!n||remaining===0
+      create.disabled=!previewSettings||previewSettings.image===false||quote===false||!n||n>remaining||remaining===0
       create.textContent='Generate selected images'
     }
     for(const c of cards)c.pick.onchange=updatePrice
