@@ -89,7 +89,7 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
     check(Number(used)<cap[kind],409,'Plan limit reached for '+kind+'. Review Billing and usage.')
   }
   function aiLimits(cap,policy={}){
-    return {text:Math.min(cap.text,policy?.text??cap.text),images:Math.min(cap.images,policy?.images??cap.images)}
+    return {text:policy?.blockChat?0:Math.min(cap.text,policy?.text??cap.text),images:policy?.blockImages?0:Math.min(cap.images,policy?.images??cap.images)}
   }
   async function summary(owner,admin=false){
     const sub=await latest(owner)

@@ -508,8 +508,10 @@ async function createApp(folder,invite,secure=true,lookup){
             options[kind+'Quote']=config?{provider:config.Provider,paise:config.paise}:false
           }
         }
-        if(user.access_policy?.text===0)options.text=false
-        if(user.access_policy?.images===0)options.image=false
+        options.remainingImages=Math.max(0,policy.limits.images-Number(await redis.get('cv:ai:'+user.id+':images')))
+        options.analysis=policy.limits.text>0&&(options.textQuote===undefined?ai.capabilities().image:!!options.textQuote)
+        if(!policy.limits.text)options.text=false
+        if(!policy.limits.images)options.image=false
         return send(options)
       }
       if(route==='POST /api/ai'){

@@ -1,7 +1,7 @@
 name: Dashboard CI
 on:
   push:
-    branches: [main, phase-2, phase-3, photo-assistant, phase-4, phase-5, phase-6, phase-7, phase-8, phase-9, phase-10, phase-11, fix-admin-login, normal-admin, account-management, admin-password, admin-sellers, phase-12, phase-13, phase-14, phase-15, phase-16, phase-17, phase-18, service-controls, seller-services, registration-approval, seller-ai, free-global-ai, tokenizer]
+    branches: [main, phase-2, phase-3, photo-assistant, phase-4, phase-5, phase-6, phase-7, phase-8, phase-9, phase-10, phase-11, fix-admin-login, normal-admin, account-management, admin-password, admin-sellers, phase-12, phase-13, phase-14, phase-15, phase-16, phase-17, phase-18, service-controls, seller-services, registration-approval, seller-ai, free-global-ai, tokenizer, image-studio]
   pull_request:
   workflow_dispatch:
   workflow_call:

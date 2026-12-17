@@ -268,8 +268,8 @@ function consentAI(quote,image,globalAI=false){
   if(globalAI)return !image||confirm('Generate one image with Cloudflare? Included on Free at ₹0.')
   return !image||confirm('Generate one image with Cloudflare? Usage charges may apply.')
 }
-cloud.openStudio=function(){
-  show('AI assistant',`
+cloud.openStudio=function(batch=false){
+  show(batch?'Image studio':'AI assistant',`
     <form id="studio">
       <label class="pick">
         <input type="file" accept="image/jpeg,image/png,image/webp" aria-label="Upload product image">
@@ -291,7 +291,7 @@ cloud.openStudio=function(){
           <option value="image">Generate a product image</option>
           <option value="custom">Ask a custom question</option>
         </select></label>
-        <label>Instructions<textarea maxlength="2400" placeholder="Add marketplace, verified facts or a question"></textarea></label>
+        <label data-count hidden>How many images do you want?<input type="number" min="1" max="6" value="1" required></label><label>Instructions<textarea maxlength="2200" placeholder="Add marketplace, verified facts or a question"></textarea></label>
         <button class="primary" type="submit" disabled>AI prompt</button>
       </div>
       <output role="status"></output>
@@ -316,11 +316,15 @@ cloud.openStudio=function(){
     options.hidden=false
     skip.hidden=!photo
     el('.pick b').textContent=photo?'Replace product image':'Upload product image'
-    task.value=photo?'':'image'
+    task.value=photo?(batch?'photo':''):'image'
     task.disabled=!photo
     task.onchange()
   }
   task.onchange=()=>{
+    const multi=['photo','image'].includes(task.value)
+    el('[data-count]').hidden=!multi
+    count.disabled=!multi
+    send.textContent=multi?(task.value==='photo'?'Analyze product & draft prompts':'Review image prompts'):'AI prompt'
     send.disabled=!task.value
     query.value=task.value==='image'&&!photo?'':examples[task.value]||''
     query.placeholder=task.value==='competitor'?'Paste competitor listing details to compare':task.value==='image'?'Describe the product and scene':'Enter your question or instructions'
@@ -369,31 +373,13 @@ cloud.openStudio=function(){
     }catch{file.value='';status.textContent='Choose a readable JPEG, PNG or WebP image up to 5 MB.'}
     finally{file.disabled=skip.disabled=false}
   }
-  form.onsubmit=async e=>{
-    e.preventDefault()
-    if(loading||!task.value||!query.value.trim())return
-    const image=task.value==='image'
-    let settings
-    try{settings=await this.request('/api/ai')}catch(e){status.textContent=e.message;return}
-    const quote=settings[image?'imageQuote':'textQuote']
-    if(!consentAI(quote,image,settings.globalAI))return
-    loading=file.disabled=skip.disabled=send.disabled=task.disabled=query.disabled=true
-    status.textContent='Working on your request…'
-    result.replaceChildren()
-    try{
-      await this.queue
-      if(this.failed)throw Error('Resolve unsaved changes and reload first.')
-      const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
-        task:task.value,input:query.value.trim(),photo:photo?(image?photo:original):undefined,confirmed:true,...quote
-      })})
-      if(!form.isConnected||!modal.open)return
-      status.textContent='Review the result before using it.'
-      if(image){
+  const count=el('[data-count] input')
+  const showImage=(result,response,index)=>{
         const img=document.createElement('img'),a=document.createElement('a')
         img.alt='Generated product image'
         img.src='data:image/jpeg;base64,'+response.image
         a.href=img.src
-        a.download='comvayu-product.jpg'
+        a.download='comvayu-product-'+index+'.jpg'
         a.textContent='Download image'
         a.style.display='block'
         result.append(img,a)
@@ -416,6 +402,90 @@ cloud.openStudio=function(){
           }catch(err){status.textContent=err.message;save.disabled=false}
         }
         result.append(save)
+  }
+  const lock=busy=>{
+    loading=file.disabled=skip.disabled=send.disabled=query.disabled=count.disabled=busy
+    task.disabled=busy||!photo
+  }
+  const renderChoices=(base,n)=>{
+    const styles=['Front view, seamless white background','Three-quarter angle with soft shadows','Close-up of visible product details','Minimal lifestyle setting with natural light','Overhead flat lay on a neutral surface','Premium studio shot with dramatic side lighting']
+    const variants=base.split(/\s*\|\|\s*/).filter(Boolean)
+    result.replaceChildren()
+    const cards=[]
+    for(let i=0;i<n;i++){
+      const card=document.createElement('article')
+      card.style='padding:12px;border:1px solid #dedfee;border-radius:12px;margin:10px 0'
+      card.innerHTML='<label><input type="checkbox" checked> Image '+(i+1)+' · '+styles[i]+'</label><textarea rows="4" maxlength="2600" aria-label="Prompt '+(i+1)+'"></textarea><div></div>'
+      const field=card.querySelector('textarea'),pick=card.querySelector('input'),out=card.querySelector('div')
+      field.value=((variants.length===n?variants[i]:variants[0]||query.value).trim().slice(0,2480)+'\n'+styles[i]+'. Preserve the exact product, colors and markings.')
+      cards.push({pick,field,out,index:i+1})
+      result.append(card)
+    }
+    const create=document.createElement('button')
+    create.type='button'
+    create.className='primary'
+    create.textContent='Generate selected images'
+    result.append(create)
+    status.textContent='Edit your prompts and select the images to create.'
+    create.onclick=async()=>{
+      const selected=cards.filter(c=>c.pick.checked&&!c.done)
+      if(!selected.length||selected.some(c=>!c.field.value.trim())){status.textContent='Select at least one image and complete each prompt.';return}
+      lock(true)
+      create.disabled=true
+      for(const c of cards)c.pick.disabled=c.field.disabled=true
+      try{
+        await this.queue
+        if(this.failed)throw Error('Resolve unsaved changes first.')
+        const settings=await this.request('/api/ai'),quote=settings.imageQuote
+        if(settings.image===false||quote===false)throw Error('Image creation is unavailable for this account.')
+        if(selected.length>settings.remainingImages)throw Error('Select fewer images. Remaining today: '+settings.remainingImages)
+        const cost=quote?' · ₹'+(quote.paise*selected.length/100).toFixed(2)+' for all successful results':settings.globalAI?' · Included at ₹0':' · Provider charges may apply'
+        if(!confirm('Generate '+selected.length+' image(s) with '+(quote?.provider||'Cloudflare')+'?'+cost))return
+        for(const [i,c] of selected.entries()){
+          if(!form.isConnected||!modal.open)return
+          status.textContent='Generating '+(i+1)+' of '+selected.length+'…'
+          const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({task:'image',input:c.field.value.trim(),photo:photo||undefined,confirmed:true,...quote})})
+          if(!response.image)throw Error('Image unavailable. Review your selection before retrying.')
+          showImage(c.out,response,c.index)
+          c.pick.checked=false
+          c.done=true
+        }
+        status.textContent='Images ready. Download or save your favorites.'
+      }catch(e){status.textContent=e.message}
+      finally{
+        lock(false)
+        for(const c of cards)c.pick.disabled=c.field.disabled=!!c.done
+        create.disabled=cards.every(c=>c.done)
+        status.scrollIntoView({block:'nearest'})
+      }
+    }
+    result.scrollIntoView({block:'nearest'})
+  }
+  form.onsubmit=async e=>{
+    e.preventDefault()
+    if(loading||!task.value||!query.value.trim())return
+    const image=task.value==='image'
+    const n=count.valueAsNumber
+    if(image)return renderChoices(query.value,n)
+    let settings
+    try{settings=await this.request('/api/ai')}catch(e){status.textContent=e.message;return}
+    if(settings.analysis===false){status.textContent='Photo analysis is unavailable. Choose Generate a product image for manual prompts.';return}
+    const quote=settings.textQuote
+    if(!consentAI(quote,false,settings.globalAI))return
+    loading=file.disabled=skip.disabled=send.disabled=task.disabled=query.disabled=true
+    status.textContent='Working on your request…'
+    result.replaceChildren()
+    try{
+      await this.queue
+      if(this.failed)throw Error('Resolve unsaved changes and reload first.')
+      const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
+        task:task.value,input:query.value.trim()+(task.value==='photo'?' Analyze the visible product. Write '+n+' distinct short photo prompts for this same product. Separate prompts with || and no numbering.':''),photo:photo?(image?photo:original):undefined,confirmed:true,...quote
+      })})
+      if(!form.isConnected||!modal.open)return
+      status.textContent='Review the result before using it.'
+      if(task.value==='photo'){
+        renderChoices(response.answer,n)
+
       }else{
         const output=document.createElement('textarea'),copy=document.createElement('button')
         output.className='reply'

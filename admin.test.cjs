@@ -265,6 +265,18 @@ test('admin separation, account permissions, invitations, maintenance and browse
   assert.ok((await billingState()).subscription.expires>initial.subscription.expires)
   await call(billingPath,200,admin,{...grant,plan:'Free'})
   assert.equal((await billingState()).plan,'Free')
+  {
+    const access={target,role:'Seller',suspended:false,plan:'Standard',text:30,images:5}
+    for(const flag of ['blockChat','blockImages']){
+      await call('/super-admin/api/account',200,admin,{...access,[flag]:true})
+      const auth=cookie(await call('/api/login',200,'',seller))
+      const caps=await (await call('/api/ai',200,auth)).json()
+      assert.equal(caps[flag==='blockChat'?'text':'image'],false)
+      const revision=(await (await call('/api/workspace',200,auth)).json()).revision
+      const post=await fetch(url+'/api/ai',{method:'POST',headers:{cookie:auth,'X-Comvayu':'1','If-Match':revision},body:JSON.stringify({task:flag==='blockChat'?'listing':'image',input:'cup',confirmed:true})})
+      assert.equal(post.status,403)
+    }
+  }
   const policy={target,role:'Auditor',suspended:false,plan:'Trial',text:0,images:0}
   await call('/super-admin/api/account',403,admin,{...policy,target:state.me.id})
   await call('/super-admin/api/account',200,admin,policy)

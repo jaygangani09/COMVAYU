@@ -37,9 +37,14 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
     return canvas.toDataURL().split(',')[1]
   }),'base64')
   let sent
+  const imagesSent=[]
   await p.route('**/api/ai',async route=>{
     if(route.request().method()==='GET')return route.fulfill({json:{text:true,model:'mock'}})
     sent=route.request().postDataJSON()
+    if(sent.task==='image'){
+      imagesSent.push(sent)
+      return route.fulfill({json:{image:fixture.toString('base64')}})
+    }
     await route.fulfill({json:sent.task==='forecast'?{draft:{Summary:'Steady demand',Risk:'Stock gap',Action:'Verify supplier lead time'}}:sent.task==='pricing'?{draft:{Reasoning:'Check margin'}}:{answer:'Simulated response'}})
   })
   await field('Upload product image').setInputFiles({name:'test.png',mimeType:'image/png',buffer:fixture})
@@ -92,6 +97,20 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await p.getByRole('cell',{name:'Ship reserved',exact:true}).waitFor()
   await p.keyboard.press('Escape')
   await click('Image studio')
+  await click('Create images')
+  await field('Upload product image').setInputFiles({name:'test.png',mimeType:'image/png',buffer:fixture})
+  await field('How many images do you want?').fill('3')
+  await click('Analyze product & draft prompts')
+  await field('Prompt 1').fill('Edited front view')
+  await p.locator('#studio article input').nth(1).uncheck()
+  p.once('dialog',d=>d.accept())
+  await click('Generate selected images')
+  await visible('Images ready. Download or save your favorites.')
+  assert.equal(imagesSent.length,2)
+  assert.equal(imagesSent[0].input,'Edited front view')
+  assert.ok(imagesSent[1].photo.startsWith('/9j/'))
+  assert.equal(await p.getByText('Download image',{exact:true}).count(),2)
+  await p.keyboard.press('Escape')
   await click('New request')
   assert.equal(await p.getByRole('dialog').getByRole('button',{name:/AI assistant|AI prompt/}).count(),0)
   await p.keyboard.press('Escape')

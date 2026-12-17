@@ -76,7 +76,7 @@ module.exports=async function administration({vault,branding,notifications,billi
   }
   function profile(u){
     const p=u.access_policy||{}
-    return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.staff?'Admin':root&&p.auditor?'Auditor':'Seller',manager:p.manager||'',createdBy:p.createdBy||'',review:p.review,requested:p.requested,pending:!!p.pending,archived:!!p.archived,expires:p.setup?.until,suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
+    return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.staff?'Admin':root&&p.auditor?'Auditor':'Seller',manager:p.manager||'',createdBy:p.createdBy||'',blockChat:!!p.blockChat,blockImages:!!p.blockImages,review:p.review,requested:p.requested,pending:!!p.pending,archived:!!p.archived,expires:p.setup?.until,suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
   }
   const invitation=code=>'cv:signup:'+hash(code).toString('hex')
   async function authorizeSignup(name,code,invite){
@@ -446,7 +446,7 @@ module.exports=async function administration({vault,branding,notifications,billi
         if(role==='Seller'){
           await query("UPDATE cv_users SET access_policy=access_policy-'manager'-'pausedBy' WHERE access_policy->>'manager'=$1",target)
         }
-        await query('UPDATE cv_users SET access_policy=$1,session_version=session_version+1 WHERE id=$2',JSON.stringify({createdBy:before.access_policy?.createdBy,manager,staff:role==='Admin',auditor:role==='Auditor',suspended,text,images,plan}),target)
+        await query('UPDATE cv_users SET access_policy=$1,session_version=session_version+1 WHERE id=$2',JSON.stringify({blockChat:data.blockChat===true,blockImages:data.blockImages===true,createdBy:before.access_policy?.createdBy,manager,staff:role==='Admin',auditor:role==='Auditor',suspended,text,images,plan}),target)
         await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Account '+target+' · '+role+' · '+(suspended?'suspended':'enabled')+' · '+plan+' · assigned '+(manager||'none')+' · limits '+text+'/'+images,target,'Administrator updated account access')
       })
       return send({ok:true})
