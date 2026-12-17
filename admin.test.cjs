@@ -145,6 +145,13 @@ test('admin separation, account permissions, invitations, maintenance and browse
     assert.ok(free.globalAI&&free.text&&free.image&&!free.textQuote&&!free.imageQuote)
     assert.equal((await (await generate('listing',{})).json()).draft.Title,'Global')
     assert.equal((await generate('image',{})).status,200)
+    assert.equal((await generate('image',{})).status,200)
+    const near=(await (await call('/super-admin/api/tokenizer',200,admin)).json()).items.find(x=>x.id===target)
+    assert.equal(near.advice,'Consider Basic')
+    assert.equal(near.images,4)
+    assert.equal(Number(near.inputs),17)
+    assert.equal(Number(near.outputs),8)
+    assert.equal(Number(near.missing),6)
     await config('AIImage','deactivate')
     assert.equal((await generate('image',{})).status,403)
     delete process.env.OLLAMA_URL
