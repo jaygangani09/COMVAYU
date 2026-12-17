@@ -13,8 +13,8 @@ async function request(path,data){
 function showError(error){get('message').textContent=error.message}
 function render(){
   const search=get('search').value.trim().toLowerCase()
-  const matches=accounts.filter(a=>a.name.includes(search)&&(!get('status').value||get('status').value===(a.suspended?'Suspended':'Enabled')))
-  get('rows').innerHTML=matches.map(a=>'<tr><td><b>'+escapeText(a.name)+'</b><small>'+(a.own?'Created by you':'Assigned to you')+'</small></td><td><span class="tag '+(a.suspended?'warn':'')+'">'+(a.suspended?'Suspended':'Enabled')+'</span></td><td>'+(a.lastLogin?new Date(a.lastLogin).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}):'—')+'</td><td>'+a.requests+'</td><td>'+(writable&&(!a.suspended||a.reversible)?'<button data-id="'+a.id+'">'+(a.suspended?'Activate':'Deactivate')+'</button>':'—')+'</td><td>'+(writable?'<button data-history="'+a.id+'">View activity</button>':'—')+'</td></tr>').join('')||
+  const matches=accounts.filter(a=>a.name.includes(search)&&(!get('status').value||get('status').value===(a.review==='waiting'?'Awaiting authorization':a.review?'Access unavailable':a.suspended?'Suspended':'Enabled')))
+  get('rows').innerHTML=matches.map(a=>'<tr><td><b>'+escapeText(a.name)+'</b><small>'+(a.own?'Created by you':'Assigned to you')+'</small></td><td><span class="tag '+(a.suspended?'warn':'')+'">'+(a.review==='waiting'?'Awaiting authorization':a.review?'Access unavailable':a.suspended?'Suspended':'Enabled')+'</span></td><td>'+(a.lastLogin?new Date(a.lastLogin).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'}):'—')+'</td><td>'+a.requests+'</td><td>'+(writable&&(!a.suspended||a.reversible)?'<button data-id="'+a.id+'">'+(a.suspended?'Activate':'Deactivate')+'</button>':'—')+'</td><td>'+(writable?'<button data-history="'+a.id+'">View activity</button>':'—')+'</td></tr>').join('')||
     '<tr><td colspan="6">'+(accounts.length?'No matching sellers.':'No sellers to display.')+'</td></tr>'
 }
 let recentVersion=0
@@ -91,7 +91,7 @@ form.onsubmit=async e=>{
     get('search').value=''
     get('status').value=''
     await refresh()
-    get('notice').textContent='Seller '+result.name+' created and assigned to you. Sign-in is enabled.'
+    get('notice').textContent='Seller '+result.name+' submitted. Please wait for authorization before sign-in.'
   }catch(err){get('createError').textContent=err.message}
   finally{get('saveSeller').disabled=false}
 }

@@ -65,7 +65,17 @@ test('admin separation, account permissions, invitations, maintenance and browse
   assert.ok(!JSON.stringify(state).includes('digest'))
   const invite=await (await call('/super-admin/api/invite',200,admin,{name:seller.name})).json()
   seller.invite=invite.code
-  const sc=cookie(await call('/api/signup',200,'',seller))
+  const signup=await call('/api/signup',200,'',seller)
+  assert.equal(signup.headers.get('set-cookie'),null)
+  assert.ok((await signup.json()).waiting)
+  const review=async(name,decision='approve',status=200)=>{
+    const target=(await get()).users.find(u=>u.name===name).id
+    await call('/super-admin/api/review',status,admin,{target,decision})
+  }
+  await call('/api/login',403,'',seller)
+  await review(seller.name)
+  await review(seller.name,'reject',409)
+  const sc=cookie(await call('/api/login',200,'',seller))
   await call('/api/signup',403,'',seller)
   await call('/super-admin/login',403,'',seller)
   await call('/super-admin/api/overview',401,sc)
@@ -256,6 +266,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await call('/api/login',403,'',seller)
   const operator={name:'operator'+Date.now(),password,invite:'invite'}
   await call('/api/signup',200,'',operator)
+  await review(operator.name)
   const staffId=(await get()).users.find(u=>u.name===operator.name).id
   await page.reload()
   await click('Users')
@@ -328,6 +339,11 @@ test('admin separation, account permissions, invitations, maintenance and browse
   assert.equal(childState.createdBy,staffId)
   assert.ok(!JSON.stringify(await get()).includes(child.password))
   await call('/admin/login',403,'',child)
+  await call('/api/login',403,'',child)
+  await call('/admin/api/review',403,staff,{target:childState.id,decision:'approve'})
+  await call('/admin/api/status',409,staff,{target:childState.id,suspended:false})
+  await review(child.name)
+  await click('Refresh')
   const childSession=cookie(await call('/api/login',200,'',child))
   await call('/api/workspace',200,childSession)
   const announcements=async session=>(await (await call('/api/notifications',200,session)).json()).items.filter(n=>n.category==='Announcements')
@@ -406,7 +422,8 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await activation.getByLabel('Password',{exact:true}).fill(password)
   await activation.getByLabel('Setup code',{exact:true}).fill(replacement.code)
   await activation.getByRole('button',{name:'Complete setup'}).click()
-  await activation.waitForURL(url+'/admin')
+  await activation.getByText(/Please wait for authorization/).waitFor()
+  await review(name)
   await activation.close()
   await call('/api/activate',403,'',{name,password,invite:replacement.code})
   const fresh=cookie(await call('/admin/login',200,'',{name,password}))
@@ -433,6 +450,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
   const sellerName='newseller'+Date.now()
   const sellerSetup=await (await call(manage,200,admin,{action:'create',name:sellerName,role:'Seller'})).json()
   await call('/api/activate',200,'',{name:sellerName,password,invite:sellerSetup.code})
+  await review(sellerName)
   await call('/admin/login',403,'',{name:sellerName,password})
   await call('/api/login',200,'',{name:sellerName,password})
 
@@ -448,7 +466,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await page.getByText('Passwords do not match.').waitFor()
   await page.getByLabel('Confirm password').fill(tempPassword)
   await click('Create account')
-  await page.getByText('Admin enabled').waitFor()
+  await page.getByText('Awaiting approval',{exact:true}).first().waitFor()
   await click('Done')
   const signIn=async username=>{
     const login=await browser.newPage()
@@ -460,6 +478,8 @@ test('admin separation, account permissions, invitations, maintenance and browse
     await login.getByText('Seller management').waitFor()
     await login.close()
   }
+  await call('/admin/login',403,'',{name:directName,password:tempPassword})
+  await review(directName)
   await signIn(directName)
   const direct=(await get()).users.find(x=>x.name===directName)
   assert.ok(!direct.pending&&!direct.suspended)
@@ -473,11 +493,19 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await click('Set password')
   await page.getByLabel('Password',{exact:true}).fill(tempPassword)
   await page.getByLabel('Confirm password').fill(tempPassword)
-  await click('Set password and activate')
-  await page.getByText('Admin enabled').waitFor()
+  await click('Set password and submit')
+  await page.getByText('Awaiting approval',{exact:true}).first().waitFor()
   await click('Done')
   await call('/api/activate',403,'',{name:waiting,password,invite:prior.code})
+  await review(waiting)
   await signIn(waiting)
+  {
+  const denied={name:'denied'+Date.now(),password,invite:'invite'}
+  await call('/api/signup',200,'',denied)
+  await review(denied.name,'reject')
+  await review(denied.name,'approve',409)
+  await call('/api/login',403,'',denied)
+  }
   assert.ok(!JSON.stringify(await get()).includes(tempPassword))
 
   await click('Invite user')

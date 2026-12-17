@@ -271,6 +271,7 @@ async function createApp(folder,invite,secure=true,lookup){
           const result=await r.json()
           if(!r.ok)throw Error(result.error)
           form.reset()
+          if(result.waiting){document.getElementById('error').textContent='Setup complete. Please wait for authorization before signing in.';return}
           location.replace(result.panel)
         }catch(err){document.getElementById('error').textContent=err.message;btn.disabled=false}
       }
@@ -412,14 +413,16 @@ async function createApp(folder,invite,secure=true,lookup){
         const digest=await secretDigest(input.password,salt)
         let owner=old?.id
         if(signup){
-          const result=await one('INSERT INTO cv_users(name,salt,digest,revision) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id',name,salt,digest,token())
+          const review=administration.root||env.COMVAYU_ADMIN_USER||env.NODE_ENV==='production'
+          const result=await one('INSERT INTO cv_users(name,salt,digest,revision,access_policy) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id',name,salt,digest,token(),review?JSON.stringify({suspended:true,review:'waiting',requested:new Date()}):null)
           check(result,409,'Username already registered.')
+          if(review)return send({waiting:true})
           owner=result.id
 
         }else if(!old||!timingSafeEqual(digest,old.digest)){
           if(old)await audit(old.id,'Sign-in failed')
           check(false,401,'Incorrect username or password.')
-        }else {check(!old.access_policy?.suspended,403,'Account suspended. Contact your administrator.');await audit(old.id,'Signed in')}
+        }else {check(!old.access_policy?.review,403,old.access_policy?.review==='waiting'?'Please wait for authorization before signing in.':'Access was not approved. Contact your administrator.');check(!old.access_policy?.suspended,403,'Account suspended. Contact your administrator.');await audit(old.id,'Signed in')}
 
         const key=token()
         await redis.multi().del(limit).del(session(sid)).set(session(hash(key)),owner+':'+(old?.session_version||'0'),{EX:lifetime}).exec()

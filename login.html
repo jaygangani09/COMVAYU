@@ -30,6 +30,13 @@ form.onsubmit=async e=>{
  try{
   const res=await fetch(signup?'/api/signup':'/api/login',{method:'POST',headers:{'X-Comvayu':'1','Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(form)))})
   if(!res.ok)throw Error((await res.json()).error)
+  if(signup&&(await res.json()).waiting){
+    form.reset()
+    toggle.disabled=submitBtn.disabled=false
+    toggle.click()
+    document.querySelector('#error').textContent='Registration submitted. Please wait for authorization before signing in.'
+    return
+  }
   location.replace('/')
  }catch(e){document.querySelector('#error').textContent=e.message;submitBtn.disabled=toggle.disabled=false}
 }

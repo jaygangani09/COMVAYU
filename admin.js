@@ -25,7 +25,7 @@ function system(){
     Object.entries({Ollama:state.ai.text,Cloudflare:state.ai.image,...state.enabled}).map(([k,v])=>line(k,badge(v?'Configured':'Not configured',v))).join('')+line('Marketplace imports',state.settings.polling?'Enabled':'Paused')+'<p>Configuration shows credential availability. Live provider requests are not issued here.</p></article></div>'
 }
 let statusFilter=''
-const statusOf=u=>u.archived?'Removed':u.pending?'Pending':u.suspended?'Suspended':'Enabled'
+const statusOf=u=>u.review==='waiting'?'Awaiting approval':u.review?'Rejected':u.archived?'Removed':u.pending?'Pending':u.suspended?'Suspended':'Enabled'
 const visibleUsers=()=>state.users.filter(u=>(!roleFilter||u.role===roleFilter)&&
   (statusFilter?statusOf(u)===statusFilter:!u.archived)&&u.name.includes(search.toLowerCase().trim()))
 function listing(){
@@ -35,7 +35,7 @@ function listing(){
   if(!users.length)return '<p>No matching users.</p>'
   return table(['Account','Role','Status','Actions','Assigned to','Created by','Last login · IST','AI · 30 days','Storage'],users.map(u=>{
     const action=(key,label)=>'<button data-user="'+u.id+'" data-action="'+key+'">'+label+'</button>'
-    const buttons=u.role==='Super Admin'?'Protected':action('monitor','Monitor')+(u.role==='Seller'&&!u.archived&&!u.pending?action('billing','Billing')+action('services','Services'):'')+(u.archived?action('restore','Restore'):
+    const buttons=u.review?action('monitor','Monitor'):u.role==='Super Admin'?'Protected':action('monitor','Monitor')+(u.role==='Seller'&&!u.archived&&!u.pending?action('billing','Billing')+action('services','Services'):'')+(u.archived?action('restore','Restore'):
       (u.pending?(u.role==='Admin'?action('setPassword','Set password'):'')+action('reissue','New code'):'<button data-edit="'+u.id+'">Manage</button>'+action(u.suspended?'activate':'deactivate',u.suspended?'Activate':'Deactivate'))+action('remove','Remove'))
     return '<tr><td><b>'+escapeText(u.name)+'</b><small>#'+u.id+' · '+escapeText(u.plan)+'</small></td><td>'+u.role+'</td><td>'+badge(statusOf(u),!u.suspended)+'</td><td class="actions">'+buttons+'</td><td>'+(u.role==='Seller'?escapeText(managers.get(u.manager)||'Unassigned'):'—')+'</td><td>'+escapeText(creators.get(u.createdBy)||'—')+'</td><td>'+when(u.lastLogin)+'</td><td>'+u.generations+'</td><td>'+mb(u.bytes)+'</td></tr>'
   }).join(''))
@@ -54,7 +54,7 @@ function checkedPassword(f){
   return value
 }
 function passwordSuccess(result,pop){
-  pop.innerHTML='<h2>Admin enabled</h2><p><b>'+escapeText(result.name)+'</b> can now sign in at /admin with the password you set.</p><button id="done">Done</button>'
+  pop.innerHTML='<h2>Awaiting approval</h2><p><b>'+escapeText(result.name)+'</b> needs approval in Requests before signing in at /admin.</p><button id="done">Done</button>'
   el('done').onclick=()=>pop.close()
 }
 function addAccount(role){
@@ -81,7 +81,7 @@ async function accountAction(u,action){
   if(!u||!admin)return
   const pop=el('popup')
   if(action==='setPassword'){
-    return dialog('Set password for '+u.name,passwordFields()+'<p>Saving invalidates the previous setup code.</p>','Set password and activate',async(f,pop)=>{
+    return dialog('Set password for '+u.name,passwordFields()+'<p>Saving invalidates the previous setup code.</p>','Set password and submit',async(f,pop)=>{
       const result=await api('api/manage',{action,target:u.id,password:checkedPassword(f)})
       passwordSuccess(result,pop)
     })
@@ -180,8 +180,15 @@ function externalServices(){
     }).join('')+'</article>'
 }
 function render(){
-  el('nav').innerHTML=tabs.slice(0,admin?5:4).map((s,i)=>'<button data-tab="'+i+'" class="'+(i===page?'on':'')+'">'+s+'</button>').join('')
+  const queue=state.users.filter(u=>u.review==='waiting')
+  tabs[5]='Requests ('+queue.length+')'
+  el('nav').innerHTML=tabs.slice(0,admin?6:4).map((s,i)=>'<button data-tab="'+i+'" class="'+(i===page?'on':'')+'">'+s+'</button>').join('')
   el('title').textContent=page?tabs[page]:'Platform overview'
+  if(page===5&&admin){
+    el('content').innerHTML='<article><h2>Access requests</h2><p>Only approved accounts can sign in. Rejection blocks this username permanently.</p>'+
+      (queue.length?queue.map(u=>'<div class="row line"><div><b>'+escapeText(u.name)+'</b> · '+u.role+'<p>'+escapeText(state.users.find(a=>a.id===u.createdBy)?.name||'Direct registration')+' · '+when(u.requested)+' IST</p></div><button class="primary" data-review="approve" data-id="'+u.id+'">Approve</button><button data-review="reject" data-id="'+u.id+'">Reject</button></div>').join(''):'<p>No requests waiting.</p>')+'</article>'
+    return
+  }
   const users=state.users.filter(u=>!u.archived),suspended=users.filter(x=>x.suspended&&!x.pending).length
   if(!page){
     const metrics=[['Registered users',users.length],['Enabled accounts',users.filter(u=>!u.suspended).length],['Suspended',suspended],['AI completions · 30 days',users.reduce((s,u)=>s+u.generations,0)]]
@@ -297,6 +304,13 @@ el('content').onclick=async e=>{
     if(!confirm((b.approved?'Disable ':'Approve ')+b.hostname+' for '+b.name+'?'))return
     return api('api/domain',{id:b.id,hostname:b.hostname,approve:!b.approved}).then(loadState).catch(error)
   }
+  if(e.target.dataset.review){
+    const {review:decision,id:target}=e.target.dataset
+    const u=state.users.find(x=>x.id===target)
+    if(!confirm((decision==='approve'?'Approve access for ':'Permanently reject access for ')+u.name+'?'))return
+    try{await api('api/review',{target,decision});await loadState()}catch(err){error(err)}
+    return
+  }
   const {user,action}=e.target.dataset
   if(action==='services')return sellerServices(state.users.find(x=>x.id===user)).catch(error)
   if(action==='billing')return showBilling(state.users.find(x=>x.id===user)).catch(error)
@@ -312,7 +326,7 @@ el('content').onclick=async e=>{
   role.onchange=()=>{el('assignment').hidden=role.value!=='Seller'}
   role.onchange()
 }
-el('nav').onclick=e=>{if(e.target.dataset.tab!==undefined){page=Number(e.target.dataset.tab);render()}}
+el('nav').onclick=e=>{if(e.target.dataset.tab!==undefined){page=Number(e.target.dataset.tab);if(page===5)loadState();else render()}}
 el('refresh').onclick=loadState
 el('exit').onclick=async()=>{try{await api('logout',{});location.replace('/super-admin')}catch(e){error(e)}}
 setTimeout(()=>location.replace('/super-admin'),1800000)

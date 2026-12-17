@@ -76,7 +76,7 @@ module.exports=async function administration({vault,branding,notifications,billi
   }
   function profile(u){
     const p=u.access_policy||{}
-    return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.staff?'Admin':root&&p.auditor?'Auditor':'Seller',manager:p.manager||'',createdBy:p.createdBy||'',pending:!!p.pending,archived:!!p.archived,expires:p.setup?.until,suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
+    return {id:u.id,name:u.id===root&&dedicated?reserved:u.name,role:u.id===root?'Super Admin':root&&p.staff?'Admin':root&&p.auditor?'Auditor':'Seller',manager:p.manager||'',createdBy:p.createdBy||'',review:p.review,requested:p.requested,pending:!!p.pending,archived:!!p.archived,expires:p.setup?.until,suspended:!!p.suspended,text:p.text??30,images:p.images??5,plan:p.plan||'Standard'}
   }
   const invitation=code=>'cv:signup:'+hash(code).toString('hex')
   async function authorizeSignup(name,code,invite){
@@ -99,13 +99,13 @@ module.exports=async function administration({vault,branding,notifications,billi
     const digest=await secretDigest(input.password,salt)
     await locked(row.id,async(_,query)=>{
       const result=await query(`UPDATE cv_users SET salt=$1,digest=$2,session_version=session_version+1,
-        access_policy=(access_policy-'pending'-'setup')||'{"suspended":false}'::jsonb
+        access_policy=(access_policy-'pending'-'setup')||jsonb_build_object('suspended',true,'review','waiting','requested',now())
         WHERE id=$3 AND access_policy->'setup'->>'digest'=$4 AND access_policy->>'pending'='true'
         AND (access_policy->'setup'->>'until')::bigint>$5`,salt,digest,row.id,p.setup.digest,Date.now())
       check(result.rowCount,409,'Setup code changed. Request a new code.')
       await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',row.id,'Account setup completed')
     })
-    return {panel:p.staff?'/admin':'/'}
+    return {waiting:true,panel:p.staff?'/admin':'/'}
   }
   async function accountPassword(password){
     check(typeof password==='string'&&password.length>=12&&password.length<=256&&password.trim(),400,'Use a password of 12–256 characters.')
@@ -121,7 +121,7 @@ module.exports=async function administration({vault,branding,notifications,billi
       check(!direct||data.role==='Admin',400,'Direct password setup is for admins only.')
       const {code,setup}=direct?{}:setupCode()
       const {salt,digest}=direct?await accountPassword(data.password):{salt:token(),digest:Buffer.from(token())}
-      const policy={createdBy:id,staff:data.role==='Admin',pending:!direct,suspended:!direct,setup}
+      const policy={createdBy:id,staff:data.role==='Admin',pending:!direct,suspended:true,review:direct?"waiting":undefined,requested:direct?new Date():undefined,setup}
       const result=await one(`WITH created AS (
         INSERT INTO cv_users(name,salt,digest,revision,access_policy) VALUES($1,$2,$3,$4,$5)
         ON CONFLICT DO NOTHING RETURNING id)
@@ -136,12 +136,12 @@ module.exports=async function administration({vault,branding,notifications,billi
       const {salt,digest}=await accountPassword(data.password)
       const name=await locked(target,async(_,query)=>{
         const result=await query(`UPDATE cv_users SET salt=$1,digest=$2,session_version=session_version+1,
-          access_policy=(access_policy-'pending'-'setup')||'{"suspended":false}'::jsonb
+          access_policy=(access_policy-'pending'-'setup')||jsonb_build_object('suspended',true,'review','waiting','requested',now())
           WHERE id=$3 AND name<>$4 AND access_policy @> '{"pending":true,"staff":true}'::jsonb
           AND NOT coalesce((access_policy->>'archived')::boolean,false) RETURNING name`,salt,digest,target,internal)
         check(result.rowCount,409,'Only pending admin accounts can be activated this way. Refresh the directory.')
         const username=result.rows[0].name
-        await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Completed admin setup · '+username,target,'Admin password set and account activated')
+        await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Completed admin setup · '+username,target,'Admin password set, awaiting approval')
         return username
       })
       await redis.del('cv:admin-attempts:cv_staff:'+name)
@@ -156,6 +156,7 @@ module.exports=async function administration({vault,branding,notifications,billi
       }
       const p=row.access_policy||{}
       let result={ok:true}
+      check(!p.review,409,'Use the approval queue for this account.')
       const ready=!p.pending&&!p.archived
       if(action==='reissue'&&p.pending&&!p.archived){
         const {code,setup}=setupCode()
@@ -207,6 +208,7 @@ module.exports=async function administration({vault,branding,notifications,billi
         row.digest=adminDigest
       }
       const digest=await secretDigest(input.password,row?.salt||token())
+      if(row?.access_policy?.review&&allowed(profile(row).role)&&timingSafeEqual(digest,row.digest))check(false,403,row.access_policy.review==='waiting'?'Please wait for authorization before signing in.':'Access was not approved. Contact your administrator.')
       if(!row||!timingSafeEqual(digest,row.digest)||!allowed(profile(row).role)||profile(row).suspended){
         if(row)await audit(row.id,'Admin sign-in denied')
         check(false,403,'Administrator access denied.')
@@ -262,7 +264,7 @@ module.exports=async function administration({vault,branding,notifications,billi
       }
       if(endpoint==='GET /admin/api/overview'){
         const users=await sql(`SELECT u.id,u.name,coalesce((u.access_policy->>'suspended')::boolean,false) AS suspended,
-          u.access_policy->>'pausedBy'=$1 AS reversible,coalesce(u.access_policy->>'createdBy'=$1,false) AS own,
+          u.access_policy->>'review' AS review,u.access_policy->>'pausedBy'=$1 AS reversible,coalesce(u.access_policy->>'createdBy'=$1,false) AS own,
           max(a.occurred) FILTER (WHERE a.event='Signed in') AS "lastLogin",
           count(*) FILTER (WHERE a.event LIKE 'AI request completed%' AND a.occurred>=now()-interval '30 days')::int AS requests
           FROM cv_users u LEFT JOIN cv_audit a ON a.owner=u.id
@@ -285,7 +287,7 @@ module.exports=async function administration({vault,branding,notifications,billi
         const seller=await locked(id,async(_,query)=>{
           const current=(await query('SELECT id,access_policy FROM cv_users WHERE id=$1 AND session_version=$2',id,version)).rows[0]
           check(current&&profile(current).role==='Admin'&&!profile(current).suspended,403,'Sign in again.')
-          const policy={manager:id,createdBy:id,staff:false,auditor:false,suspended:false}
+          const policy={manager:id,createdBy:id,staff:false,auditor:false,suspended:true,review:"waiting",requested:new Date()}
           const created=(await query('INSERT INTO cv_users(name,salt,digest,revision,access_policy) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id,name',name,salt,digest,token(),JSON.stringify(policy))).rows[0]
           check(created,409,'Username unavailable. Choose a different seller ID.')
           await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Created seller · '+name,created.id,'Seller created by admin · '+me.name)
@@ -300,7 +302,7 @@ module.exports=async function administration({vault,branding,notifications,billi
       await locked(target,async(current,query)=>{
         const u=(await query('SELECT id,name,access_policy FROM cv_users WHERE id=$1',target)).rows[0]
         check(u&&u.name!==internal&&profile(u).role==='Seller'&&u.access_policy?.manager===id&&u.access_policy.createdBy===id&&!u.access_policy.archived,403,'Action unavailable.')
-        check(profile(u).suspended!==suspended&&(suspended||u.access_policy.pausedBy===id),409,'Refresh the seller list.')
+        check(!u.access_policy?.review&&profile(u).suspended!==suspended&&(suspended||u.access_policy.pausedBy===id),409,'Refresh the seller list.')
         await query('UPDATE cv_users SET access_policy=access_policy||$1::jsonb,session_version=session_version+1 WHERE id=$2',JSON.stringify({suspended,pausedBy:suspended?id:null}),target)
         await query('INSERT INTO cv_audit(owner,event) VALUES($1,$2),($3,$4)',id,'Seller '+u.name+(suspended?' suspended':' reactivated'),target,'Administrator updated account access')
       })
@@ -338,6 +340,19 @@ module.exports=async function administration({vault,branding,notifications,billi
     check(id===root,403,'Super Admin access required.')
     check(req.method==='POST',404,'Not found')
     const data=await body(req,32000)
+    if(endpoint==='POST /admin/api/review'){
+      const {target,decision}=data||{}
+      check(typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target)&&target!==root&&['approve','reject'].includes(decision),400,'Invalid review.')
+      return send(await locked(target,async(_,q)=>{
+        const approve=decision==='approve'
+        const result=await q(`UPDATE cv_users SET session_version=session_version+1,
+          access_policy=(access_policy-'review'-'requested')||$2::jsonb
+          WHERE id=$1 AND access_policy->>'review'='waiting' RETURNING name`,target,JSON.stringify(approve?{suspended:false}:{suspended:true,review:'rejected'}))
+        check(result.rowCount,409,'Already reviewed. Refresh the queue.')
+        await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',id,'Registration '+(approve?'approved':'rejected')+' · '+result.rows[0].name)
+        return {ok:true}
+      }))
+    }
     if(endpoint==='POST /admin/api/service')return send(await setService(id,data))
     if(endpoint==='POST /admin/api/domain')return send(await branding.review(id,data))
     if(['POST /admin/api/billing','POST /admin/api/seller-services'].includes(endpoint)){
@@ -374,7 +389,7 @@ module.exports=async function administration({vault,branding,notifications,billi
       await locked(target,async(current,query)=>{
         check(current,404,'Account unavailable.')
         const before=(await query('SELECT name,access_policy FROM cv_users WHERE id=$1',target)).rows[0]
-        check(before.name!==internal&&!before.access_policy?.archived&&!before.access_policy?.pending,409,'Restore or complete setup first.')
+        check(before.name!==internal&&!before.access_policy?.archived&&!before.access_policy?.review&&!before.access_policy?.pending,409,'Restore or complete setup first.')
         check(typeof manager==='string'&&(!manager||role==='Seller'&&manager!==target&&/^[1-9]\d{0,17}$/.test(manager)),400,'Invalid assignment.')
         if(manager){
           const assigned=(await query('SELECT id,access_policy FROM cv_users WHERE id=$1 FOR SHARE',manager)).rows[0]
