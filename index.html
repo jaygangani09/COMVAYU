@@ -9,6 +9,12 @@
 #studio img{max-width:100%;max-height:280px;border-radius:10px;object-fit:contain}
 #studio [hidden]{display:none}#studio select{max-width:100%}#studio .primary{width:100%;margin-top:12px}
 #studio output{display:block;margin:12px 0;color:#5132c7}#studio textarea{min-height:110px}
+#studio output.working{display:grid;grid-template-columns:24px 1fr;gap:10px;align-items:center;padding:16px;border-radius:14px;background:#f3f0ff;font-weight:600}
+#studio output.working::before{content:"";width:18px;height:18px;border:3px solid #d8cffc;border-top-color:#6544e9;border-radius:50%;animation:studioSpin .9s linear infinite}
+#studio output.working::after{content:"";grid-column:1/-1;height:5px;border-radius:8px;background:linear-gradient(90deg,#dfd7ff 20%,#6845eb 50%,#dfd7ff 80%) 0 0/230% 100%;animation:studioSweep 1.7s ease-in-out infinite alternate}
+@keyframes studioSpin{to{transform:rotate(360deg)}}
+@keyframes studioSweep{to{background-position:100% 0}}
+@media(prefers-reduced-motion:reduce){#studio output.working::before,#studio output.working::after{animation:none}}
 #studio .reply{min-height:225px}#studio .pick b{color:#5736d1}
 body.branded .primary,body.branded .primary:hover{background:var(--v)}
 body.branded .active,body.branded #dock button[aria-current],body.branded #topbar button[aria-label="Switch business"],body.branded .accountMark{color:var(--v)!important;background:color-mix(in srgb,var(--v) 10%,white)!important}

@@ -449,7 +449,9 @@ cloud.openStudio=function(batch=false){
     if(!photo||!offer||send.disabled)return
     const n=count.valueAsNumber,reference=photo,prior=offer.imageQuote,priorText=offer.textQuote
     lock(true)
-    status.textContent='Preparing images…'
+    status.classList.add('working')
+    status.textContent='Checking availability…'
+    status.scrollIntoView({block:'nearest'})
 
     let done=0
     try{
@@ -459,7 +461,8 @@ cloud.openStudio=function(batch=false){
       const quote=offer.imageQuote
       if(!offer.analysis||offer.textQuote?.provider!==priorText?.provider||offer.textQuote?.paise!==priorText?.paise||!offer.image||quote===false||n>offer.remainingImages||quote?.provider!==prior?.provider||quote?.paise!==prior?.paise)throw Error('Availability or pricing changed. Check the updated details.')
       if(!form.isConnected||!modal.open)return
-      status.textContent=send.textContent='Analyzing product…'
+      status.textContent='Analyzing your product and preparing shots…'
+      send.textContent='Analyzing product…'
       const {shots}=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
         task:'prepareImages',photo:reference,count:n,imageRate:quote?.paise??0,confirmed:true,...offer.textQuote
       })})
@@ -479,7 +482,7 @@ cloud.openStudio=function(batch=false){
       }
       status.textContent=done+' images ready. Download or save your favorites.'
     }catch(err){status.textContent=done+' of '+n+' ready. '+err.message}
-    finally{lock(false);directPrice();status.scrollIntoView({block:'nearest'})}
+    finally{status.classList.remove('working');lock(false);directPrice();status.scrollIntoView({block:'nearest'})}
   }
   const renderChoices=(base,n)=>{
     const styles=['Front view, seamless white background','Three-quarter angle with soft shadows','Close-up of visible product details','Minimal lifestyle setting with natural light','Overhead flat lay on a neutral surface','Premium studio shot with dramatic side lighting']

@@ -42,10 +42,16 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await p.route('**/api/ai',async route=>{
     if(route.request().method()==='GET')return route.fulfill({json:{text:true,image:true,analysis:true,model:'mock',globalAI:true,remainingImages:remaining}})
     sent=route.request().postDataJSON()
-    if(sent.task==='prepareImages')return route.fulfill({json:{shots:['first','second']}})
+    if(sent.task==='prepareImages'){
+      assert.equal(sent.count,2)
+      assert.ok(await p.locator('#studio output.working').isVisible())
+      assert.match(await p.locator('#studio output').innerText(),/Analyzing/)
+      return route.fulfill({json:{shots:['first','second']}})
+    }
     if(sent.task==='photo'&&sent.input.startsWith('Test outage'))return route.fulfill({status:502,json:{error:'Temporary provider failure'}})
     if(sent.task==='image'){
       if(sent.input==='Rejected example')return route.fulfill({status:422,json:{error:'Cloudflare rejected shot 3030'}})
+      if(sent.shot)assert.ok(await p.locator('#studio output.working').isVisible())
       imagesSent.push(sent)
       return route.fulfill({json:{image:fixture.toString('base64')}})
     }
@@ -106,6 +112,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await field('How many images do you want?').fill('2')
   await click('Generate images')
   await visible('2 images ready. Download or save your favorites.')
+  assert.equal(await p.locator('#studio output.working').count(),0)
   assert.deepEqual(imagesSent.map(s=>s.shot),['first','second'])
   assert.ok(imagesSent.every(s=>!s.input))
   assert.equal(await p.locator('#studio article textarea').count(),0)
