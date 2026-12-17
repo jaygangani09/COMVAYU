@@ -26,21 +26,13 @@ module.exports=async function administration({vault,branding,notifications,billi
     root=reserved&&(await one('SELECT id FROM cv_users WHERE name=$1',reserved))?.id
     console.log('COMVAYU administrator '+(root?'linked to existing account':'disabled - no matching configured account'))
   }
+  const mfa=await require('./admin-factor.cjs')({sql,redis,vault,token,hash,check,locked})
+  const required=secure||process.env.NODE_ENV==='production'||!process.env.NODE_TEST_CONTEXT||process.env.TEST_ADMIN_MFA==='1'
   const dashboard=read('admin.html')
   const staffDashboard=read('staff.html').replace('<link rel="stylesheet" href="/admin/style.css">','<style>'+dashboard.split('<style>')[1].split('</style>')[0]+'</style>')
   function signIn(base,title){
     const page=read('login.html').split('<button id="toggle">')[0].replace('Welcome back',title).replace('Sign in to your private listing workspace.','Enter your credentials. Sessions expire after 30 minutes.')
-    const script=`const form=document.querySelector('form')
-    form.onsubmit=async e=>{
-      e.preventDefault()
-      const btn=form.querySelector('button')
-      btn.disabled=true
-      try{
-        const res=await fetch('${base}/login',{method:'POST',headers:{'X-Comvayu':'1','Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(form)))})
-        if(!res.ok)throw Error((await res.json()).error)
-        location.replace('${base}')
-      }catch(e){document.getElementById('error').textContent=e.message;btn.disabled=false}
-    }`
+    const script='('+require('./admin-factor.cjs').client.toString()+')('+JSON.stringify(base)+')'
     return {login:page+'</main><script>'+script+'</script></html>',loginHash:hash(script.replaceAll('\r\n','\n')).toString('base64')}
   }
   const masterEntry=signIn('/super-admin','Super Admin sign-in'),staffEntry=signIn('/admin','Administrator sign-in')
@@ -188,12 +180,16 @@ module.exports=async function administration({vault,branding,notifications,billi
     const base=master?'/super-admin':'/admin'
     const {login,loginHash}=master?masterEntry:staffEntry
     const allowed=role=>master?role==='Super Admin':['Admin','Auditor'].includes(role)
-    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self' 'sha256-"+loginHash+"'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+    res.setHeader('Content-Security-Policy',"default-src 'none'; img-src data:; script-src 'self' 'sha256-"+loginHash+"'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
     const endpoint=req.method+' /admin'+req.url.slice(base.length)
     const keyName=master?'cv_master':'cv_staff'
     const sid=req.headers.cookie?.split(/;\s*/).find(v=>v.startsWith(keyName+'='))?.slice(keyName.length+1)||''
-    const session=v=>'cv:'+keyName+':'+hash(v).toString('hex')
+    const session=v=>(required?'cv:verified:':'cv:')+keyName+':'+hash(v).toString('hex')
     const cookie=(key,age)=>res.setHeader('Set-Cookie',keyName+'='+key+'; Path='+base+'; HttpOnly; SameSite=Strict; Max-Age='+age+(secure?'; Secure':''))
+    if(endpoint==='POST /admin/verify'){
+      const {row,codes}=await mfa.finish(await body(req,1024),keyName,r=>allowed(profile(r).role)&&!profile(r).suspended&&!profile(r).review)
+      return grantSession(row,codes)
+    }
     if(endpoint==='POST /admin/login'){
       const input=await body(req,4096)
       const name=String(input?.name||'').trim().toLowerCase()
@@ -202,7 +198,7 @@ module.exports=async function administration({vault,branding,notifications,billi
       const [attempts]=await redis.multi().incr(limit).expire(limit,600,'NX').exec()
       check(attempts<=6,429,'Too many attempts. Try again later.')
       const separate=master&&dedicated&&name===reserved
-      const row=await one('SELECT id,salt,digest,session_version,access_policy FROM cv_users WHERE name=$1',separate?internal:name)
+      const row=await one('SELECT id,salt,digest,session_version,access_policy,admin_factor FROM cv_users WHERE name=$1',separate?internal:name)
       if(separate&&row&&root){
         row.salt=adminSalt
         row.digest=adminDigest
@@ -213,11 +209,16 @@ module.exports=async function administration({vault,branding,notifications,billi
         if(row)await audit(row.id,'Admin sign-in denied')
         check(false,403,'Administrator access denied.')
       }
+      if(required||row.admin_factor)return send(await mfa.begin(row,name,keyName))
+      return grantSession(row)
+    }
+    async function grantSession(row,codes){
+      const limit='cv:admin-attempts:'+keyName+':'+profile(row).name
       const key=token()
       await audit(row.id,'Admin signed in')
       await redis.multi().del(limit).del(session(sid)).set(session(key),row.id+':'+row.session_version,{EX:1800}).exec()
       cookie(key,1800)
-      return send({ok:true})
+      return send({ok:true,codes})
     }
     const [id,version]=(sid&&await redis.get(session(sid))||'').split(':')
     const user=id&&await one('SELECT id,name,access_policy FROM cv_users WHERE id=$1 AND session_version=$2',id,version)

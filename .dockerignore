@@ -29,6 +29,7 @@
 !admin.js
 !admin.html
 !admin.cjs
+!admin-factor.cjs
 !seller-services.cjs
 
 !staff.js

@@ -676,6 +676,36 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await call('/super-admin/login',200,'',{name:owner.name,password:process.env.COMVAYU_ADMIN_PASSWORD})
   await call('/api/login',200,'',owner)
   await stop()
+  process.env.TEST_ADMIN_MFA='1'
+  await start()
+  const otp=seed=>{
+    const bits=[...seed].map(c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('')
+    const key=Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)))
+    const counter=Buffer.alloc(8)
+    counter.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)))
+    const digest=require('node:crypto').createHmac('sha1',key).update(counter).digest()
+    return String((digest.readUInt32BE(digest[19]&15)&0x7fffffff)%1000000).padStart(6,'0')
+  }
+  for(const [base,creds] of [['/super-admin',{name:owner.name,password:process.env.COMVAYU_ADMIN_PASSWORD}],['/admin',{name:directName,password:tempPassword}]]){
+    const first=await call(base+'/login',200,'',creds)
+    assert.equal(first.headers.get('set-cookie'),null)
+    const {setup,challenge,qr}=await first.json()
+    assert.match(qr,/^data:image\/png;base64,/)
+    const code=otp(setup)
+    await call((base==='/admin'?'/super-admin':'/admin')+'/verify',403,'',{challenge,code})
+    await call(base+'/verify',403,'',{challenge,code:'invalid'})
+    const verified=await call(base+'/verify',200,'',{challenge,code})
+    const {codes}=await verified.json()
+    assert.equal(codes.length,8)
+    await call(base+'/api/overview',200,cookie(verified))
+    const login=async()=> (await call(base+'/login',200,'',creds)).json()
+    const again=await login()
+    assert.equal(again.setup,undefined)
+    await call(base+'/verify',403,'',{challenge:again.challenge,code})
+    await call(base+'/verify',200,'',{challenge:again.challenge,code:codes[0]})
+    await call(base+'/verify',403,'',{challenge:(await login()).challenge,code:codes[0]})
+  }
+  await stop()
   delete process.env.COMVAYU_ADMIN_PASSWORD
   await start()
   await call('/super-admin/login',403,'',owner)
