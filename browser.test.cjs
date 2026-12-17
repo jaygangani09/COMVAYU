@@ -37,9 +37,10 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
     return canvas.toDataURL().split(',')[1]
   }),'base64')
   let sent
+  let remaining=3
   const imagesSent=[]
   await p.route('**/api/ai',async route=>{
-    if(route.request().method()==='GET')return route.fulfill({json:{text:true,model:'mock'}})
+    if(route.request().method()==='GET')return route.fulfill({json:{text:true,image:true,model:'mock',globalAI:true,remainingImages:remaining}})
     sent=route.request().postDataJSON()
     if(sent.task==='photo'&&sent.input.startsWith('Test outage'))return route.fulfill({status:502,json:{error:'Temporary provider failure'}})
     if(sent.task==='image'){
@@ -107,11 +108,10 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await click('Analyze product & draft prompts')
   await visible('Photo analysis failed. These are editable studio templates. Temporary provider failure')
   await field('Prompt 1').fill('Edited front view')
-  await p.locator('#studio article input').nth(1).uncheck()
-  await visible('2 selected · Cloudflare · Provider charges may apply')
+  await visible('3 selected · Cloudflare · Included at ₹0 · 3 remaining today')
   await click('Generate selected images')
   await visible('Images ready. Download or save your favorites.')
-  assert.equal(imagesSent.length,2)
+  assert.equal(imagesSent.length,3)
   assert.equal(imagesSent[0].input,'Edited front view')
   assert.ok(imagesSent[1].photo.startsWith('/9j/'))
   assert.deepEqual(await p.evaluate(async data=>{
@@ -120,7 +120,15 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
     await img.decode()
     return [img.width,img.height]
   },imagesSent[1].photo),[448,448])
-  assert.equal(await p.getByText('Download image',{exact:true}).count(),2)
+  assert.equal(await p.getByText('Download image',{exact:true}).count(),3)
+  remaining=1
+  await field('Instructions').fill('Fresh shots')
+  await click('Analyze product & draft prompts')
+  await visible('1 selected · Cloudflare · Included at ₹0 · 1 remaining today')
+  assert.equal(await p.locator('#studio article input:checked').count(),1)
+  await click('Generate selected images')
+  await visible('Images ready. Download or save your favorites.')
+  assert.equal(imagesSent.length,4)
   await p.keyboard.press('Escape')
   await click('New request')
   assert.equal(await p.getByRole('dialog').getByRole('button',{name:/AI assistant|AI prompt/}).count(),0)

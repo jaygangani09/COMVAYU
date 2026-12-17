@@ -434,40 +434,61 @@ cloud.openStudio=function(batch=false){
     create.className='primary'
     create.textContent='Generate selected images'
     const price=document.createElement('p')
-    result.append(price,create)
+    const feedback=document.createElement('div')
+    feedback.setAttribute('role','status')
+    feedback.style='margin:8px 0;overflow-wrap:anywhere'
+    result.append(price,feedback,create)
+    const report=message=>{status.textContent=feedback.textContent=message}
     let previewSettings
     const updatePrice=()=>{
       const n=cards.filter(c=>c.pick.checked&&!c.done).length
       const quote=previewSettings?.imageQuote
       price.textContent=!previewSettings?'Checking availability…':previewSettings.image===false||quote===false?'Image creation is unavailable.':n+' selected · '+(quote?.provider||'Cloudflare')+(quote?' · ₹'+(quote.paise*n/100).toFixed(2)+' if all succeed':previewSettings.globalAI?' · Included at ₹0':' · Provider charges may apply')
-      create.disabled=!previewSettings||previewSettings.image===false||quote===false||!n
+      const remaining=previewSettings?.remainingImages
+      if(Number.isInteger(remaining)){
+        price.textContent+=' · '+remaining+' remaining today'
+        if(n>remaining)feedback.textContent=remaining?'Select up to '+remaining+' images by unchecking extra prompts.':'Daily image limit reached. Try again after the daily reset.'
+        else if(!loading&&feedback.textContent.startsWith('Select up to'))feedback.textContent=''
+      }
+      create.disabled=!previewSettings||previewSettings.image===false||quote===false||!n||remaining===0
+      create.textContent='Generate selected images'
     }
     for(const c of cards)c.pick.onchange=updatePrice
     updatePrice()
-    this.request('/api/ai').then(data=>{previewSettings=data;updatePrice()}).catch(err=>{price.textContent=err.message})
+    this.request('/api/ai').then(data=>{
+      previewSettings=data
+      if(data.remainingImages>0&&data.remainingImages<cards.length){
+        cards.forEach((c,i)=>{c.pick.checked=i<data.remainingImages})
+        feedback.textContent='Selected the first '+data.remainingImages+' shots to fit your remaining allowance. You can change the selection.'
+      }
+      updatePrice()
+    }).catch(err=>{price.textContent=err.message})
     status.textContent='Edit your prompts and select the images to create.'
     create.onclick=async()=>{
       let activeCard
       const selected=cards.filter(c=>c.pick.checked&&!c.done)
-      if(!selected.length||selected.some(c=>!c.field.value.trim())){status.textContent='Select at least one image and complete each prompt.';return}
+      if(!selected.length||selected.some(c=>!c.field.value.trim())){report('Select at least one image and complete each prompt.');return}
       lock(true)
+      report('Checking image allowance…')
+      create.textContent='Preparing images…'
       create.disabled=true
       for(const c of cards)c.pick.disabled=c.field.disabled=true
       try{
         await this.queue
         if(this.failed)throw Error('Resolve unsaved changes first.')
         const settings=await this.request('/api/ai'),quote=settings.imageQuote
-        if(settings.image===false||quote===false)throw Error('Image creation is unavailable for this account.')
-        if(selected.length>settings.remainingImages)throw Error('Select fewer images. Remaining today: '+settings.remainingImages)
         const previous=previewSettings.imageQuote
         previewSettings=settings
+        if(settings.image===false||quote===false)throw Error('Image creation is unavailable for this account.')
+        if(selected.length>settings.remainingImages)throw Error('Select fewer images. Remaining today: '+settings.remainingImages)
         if(previous?.provider!==quote?.provider||previous?.paise!==quote?.paise||!form.isConnected||!modal.open)throw Error('Settings changed. Review the updated price and try again.')
         for(const [i,c] of selected.entries()){
           if(!form.isConnected||!modal.open)return
           activeCard=c
           c.out.textContent='Generating image '+c.index+'…'
           c.out.scrollIntoView({block:'nearest'})
-          status.textContent='Generating '+(i+1)+' of '+selected.length+'…'
+          create.textContent='Generating '+(i+1)+' of '+selected.length+'…'
+          report(create.textContent)
           const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({task:'image',input:c.field.value.trim().replace(/\s+/g,' '),photo:photo||undefined,confirmed:true,...quote})})
           if(!response.image)throw Error('Image unavailable. Review your selection before retrying.')
           c.out.replaceChildren()
@@ -475,17 +496,18 @@ cloud.openStudio=function(batch=false){
           activeCard=null
           c.pick.checked=false
           c.done=true
+          if(Number.isInteger(settings.remainingImages))settings.remainingImages--
         }
-        status.textContent='Images ready. Download or save your favorites.'
+        report('Images ready. Download or save your favorites.')
       }catch(e){
-        status.textContent=e.message
+        report(e.message||'Image request interrupted. Please retry.')
         if(activeCard)activeCard.out.textContent=e.message+' Completed images are preserved. Select this shot to retry.'
       }
       finally{
         lock(false)
         for(const c of cards)c.pick.disabled=c.field.disabled=!!c.done
         updatePrice()
-        status.scrollIntoView({block:'nearest'})
+        feedback.scrollIntoView({block:'nearest'})
       }
     }
     result.scrollIntoView({block:'nearest'})
