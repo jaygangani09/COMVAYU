@@ -288,12 +288,13 @@ cloud.openStudio=function(batch=false){
           <option value="quality">Review listing quality</option>
           <option value="competitor">Compare competitors</option>
           <option value="growth">Plan a sales experiment</option>
+          <option value="direct">Generate images directly</option>
           <option value="photo">Write a photo prompt</option>
           <option value="image">Generate a product image</option>
           <option value="custom">Ask a custom question</option>
         </select></label>
         <label data-count hidden>How many images do you want?<input type="number" min="1" max="6" value="1" required></label><label>Instructions<textarea maxlength="2200" placeholder="Add marketplace, verified facts or a question"></textarea></label>
-        <button class="primary" type="submit" disabled>AI prompt</button>
+        <p data-direct hidden></p><button class="primary" type="submit" disabled>AI prompt</button>
       </div>
       <output role="status"></output>
       <div data-result></div>
@@ -317,19 +318,23 @@ cloud.openStudio=function(batch=false){
     options.hidden=false
     skip.hidden=!photo
     el('.pick b').textContent=photo?'Replace product image':'Upload product image'
-    task.value=photo?(batch?'photo':''):'image'
+    task.value=photo?(batch?'direct':''):'image'
     task.disabled=!photo
     task.onchange()
   }
   task.onchange=()=>{
-    const multi=['photo','image'].includes(task.value)
+    const direct=task.value==='direct'
+    query.parentElement.hidden=direct
+    el('[data-direct]').hidden=!direct
+    const multi=direct||['photo','image'].includes(task.value)
     el('[data-count]').hidden=!multi
     count.disabled=!multi
     send.textContent=multi?(task.value==='photo'?'Analyze product & draft prompts':'Review image prompts'):'AI prompt'
     send.disabled=!task.value
     query.value=task.value==='image'&&!photo?'':examples[task.value]||''
     query.placeholder=task.value==='competitor'?'Paste competitor listing details to compare':task.value==='image'?'Describe the product and scene':'Enter your question or instructions'
-    query.required=true
+    query.required=!direct
+    if(direct)loadDirect()
     result.replaceChildren()
     status.textContent=''
   }
@@ -414,6 +419,60 @@ cloud.openStudio=function(batch=false){
   const lock=busy=>{
     loading=file.disabled=skip.disabled=send.disabled=query.disabled=count.disabled=busy
     task.disabled=busy||!photo
+  }
+  let offer,version=0
+  const summary=el('[data-direct]')
+  function directPrice(){
+    if(task.value!=='direct'||!offer)return
+    const n=count.valueAsNumber,q=offer.imageQuote,left=offer.remainingImages
+    const unavailable=offer.image===false||q===false
+    send.disabled=loading||unavailable||!count.checkValidity()||n>left
+    send.textContent='Generate images'
+    summary.textContent=unavailable?'Image creation is disabled.':left+' remaining today · '+(q?q.provider+' · ₹'+((Number.isInteger(n)&&n>0&&n<=6?n:0)*q.paise/100).toFixed(2)+' if all succeed':offer.globalAI?'Included at ₹0':'Provider charges may apply')+(n>left?' · Reduce the count to continue.':'')
+  }
+  async function loadDirect(){
+    const key=++version
+    offer=null
+    send.disabled=true
+    send.textContent='Generate images'
+    summary.textContent='Checking allowance…'
+    try{
+      const data=await this.request('/api/ai')
+      if(key!==version||task.value!=='direct')return
+      offer=data
+      directPrice()
+    }catch(err){if(key===version)summary.textContent=err.message}
+  }
+  count.addEventListener('input',directPrice)
+  const directBatch=async()=>{
+    if(!photo||!offer||send.disabled)return
+    const n=count.valueAsNumber,reference=photo,prior=offer.imageQuote
+    lock(true)
+    status.textContent='Preparing images…'
+    const angles=['Front view on white','Three-quarter view','Close-up of visible details','Side view','Overhead view','Soft side lighting']
+    let done=0
+    try{
+      await this.queue
+      if(this.failed)throw Error('Resolve unsaved changes first.')
+      offer=await this.request('/api/ai')
+      const quote=offer.imageQuote
+      if(!offer.image||quote===false||n>offer.remainingImages||quote?.provider!==prior?.provider||quote?.paise!==prior?.paise)throw Error('Availability or pricing changed. Check the updated details.')
+      for(let i=0;i<n;i++){
+        if(!form.isConnected||!modal.open)return
+        status.textContent=send.textContent='Generating '+(i+1)+' of '+n+'…'
+        const response=await this.request('/api/ai',{method:'POST',headers:{'Content-Type':'application/json','If-Match':this.revision},body:JSON.stringify({
+          task:'image',photo:reference,input:'Studio photograph of the supplied product. Preserve the original design, colors and markings. '+angles[i]+'.',confirmed:true,...quote
+        })})
+        if(!response.image)throw Error('No image returned.')
+        const card=document.createElement('article')
+        result.append(card)
+        showImage(card,response,result.children.length)
+        done++
+        offer.remainingImages--
+      }
+      status.textContent=done+' images ready. Download or save your favorites.'
+    }catch(err){status.textContent=done+' of '+n+' ready. '+err.message}
+    finally{lock(false);directPrice();status.scrollIntoView({block:'nearest'})}
   }
   const renderChoices=(base,n)=>{
     const styles=['Front view, seamless white background','Three-quarter angle with soft shadows','Close-up of visible product details','Minimal lifestyle setting with natural light','Overhead flat lay on a neutral surface','Premium studio shot with dramatic side lighting']
@@ -530,7 +589,9 @@ cloud.openStudio=function(batch=false){
   }
   form.onsubmit=async e=>{
     e.preventDefault()
-    if(loading||!task.value||!query.value.trim())return
+    if(loading)return
+    if(task.value==='direct')return directBatch()
+    if(!task.value||!query.value.trim())return
     const image=task.value==='image'
     const n=count.valueAsNumber
     if(image)return renderChoices(query.value,n)
