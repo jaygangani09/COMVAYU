@@ -425,7 +425,18 @@ cloud.openStudio=function(batch=false){
     create.type='button'
     create.className='primary'
     create.textContent='Generate selected images'
-    result.append(create)
+    const price=document.createElement('p')
+    result.append(price,create)
+    let previewSettings
+    const updatePrice=()=>{
+      const n=cards.filter(c=>c.pick.checked&&!c.done).length
+      const quote=previewSettings?.imageQuote
+      price.textContent=!previewSettings?'Checking availability…':previewSettings.image===false||quote===false?'Image creation is unavailable.':n+' selected · '+(quote?.provider||'Cloudflare')+(quote?' · ₹'+(quote.paise*n/100).toFixed(2)+' if all succeed':previewSettings.globalAI?' · Included at ₹0':' · Provider charges may apply')
+      create.disabled=!previewSettings||previewSettings.image===false||quote===false||!n
+    }
+    for(const c of cards)c.pick.onchange=updatePrice
+    updatePrice()
+    this.request('/api/ai').then(data=>{previewSettings=data;updatePrice()}).catch(err=>{price.textContent=err.message})
     status.textContent='Edit your prompts and select the images to create.'
     create.onclick=async()=>{
       const selected=cards.filter(c=>c.pick.checked&&!c.done)
@@ -439,8 +450,9 @@ cloud.openStudio=function(batch=false){
         const settings=await this.request('/api/ai'),quote=settings.imageQuote
         if(settings.image===false||quote===false)throw Error('Image creation is unavailable for this account.')
         if(selected.length>settings.remainingImages)throw Error('Select fewer images. Remaining today: '+settings.remainingImages)
-        const cost=quote?' · ₹'+(quote.paise*selected.length/100).toFixed(2)+' for all successful results':settings.globalAI?' · Included at ₹0':' · Provider charges may apply'
-        if(!confirm('Generate '+selected.length+' image(s) with '+(quote?.provider||'Cloudflare')+'?'+cost))return
+        const previous=previewSettings.imageQuote
+        previewSettings=settings
+        if(previous?.provider!==quote?.provider||previous?.paise!==quote?.paise||!form.isConnected||!modal.open)throw Error('Settings changed. Review the updated price and try again.')
         for(const [i,c] of selected.entries()){
           if(!form.isConnected||!modal.open)return
           status.textContent='Generating '+(i+1)+' of '+selected.length+'…'
@@ -455,7 +467,7 @@ cloud.openStudio=function(batch=false){
       finally{
         lock(false)
         for(const c of cards)c.pick.disabled=c.field.disabled=!!c.done
-        create.disabled=cards.every(c=>c.done)
+        updatePrice()
         status.scrollIntoView({block:'nearest'})
       }
     }

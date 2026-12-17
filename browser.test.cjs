@@ -103,7 +103,7 @@ test('browser flow through real auth, photo upload, CSV preview and cloud persis
   await click('Analyze product & draft prompts')
   await field('Prompt 1').fill('Edited front view')
   await p.locator('#studio article input').nth(1).uncheck()
-  p.once('dialog',d=>d.accept())
+  await visible('2 selected · Cloudflare · Provider charges may apply')
   await click('Generate selected images')
   await visible('Images ready. Download or save your favorites.')
   assert.equal(imagesSent.length,2)
