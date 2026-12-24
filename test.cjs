@@ -280,3 +280,20 @@ const analytics=require('./analytics.js')
  assert.equal(totals['CPC INR'],'20.00')
  console.log('Custom reports, missing inputs, previous periods and grouped sales and ads passed')
 }
+{
+ const crm=require('./crm.js')
+ const r={Marketplace:'Amazon','Order ID':'123',SKU:'a',Status:'Delivered','Unit price':'9.99',Quantity:'2'}
+ const data={orders:[r,{...r,SKU:'b'},{...r,Marketplace:'Other'},{...r,'Order ID':'456',Status:'Returned'}]}
+ const links=data.orders.map(line=>({id:'A01',order:crm.key(line)}))
+ data.crm=crm.merge(data,[],links)
+ const {customers}=crm.analyze(data)
+ assert.equal(customers.length,1)
+ assert.equal(customers[0].orders.size,2)
+ assert.equal(customers[0].value,5994n)
+ assert.equal(crm.analyze({orders:data.orders}).customers.length,0)
+ assert.throws(()=>crm.merge(data,[],[{...links[0],id:'B'}]))
+ assert.throws(()=>crm.merge(data,data.crm.people))
+ assert.throws(()=>crm.merge({},[{...data.crm.people[0],Phone:'invalid'}]))
+ assert.equal(crm.validate({...data.crm,cases:[{id:'missing'}]}),false)
+ console.log('CRM customer isolation, identity conflicts, repeat orders and lifetime totals passed')
+}

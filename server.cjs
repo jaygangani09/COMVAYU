@@ -1,6 +1,7 @@
 const http = require('node:http')
 const purchasing=require('./purchases.js')
 const campaigns=require('./campaigns.js')
+const crm=require('./crm.js')
 const analytics=require('./analytics.js')
 const finance=require('./finance.js')
 const stockBalances=require('./inventory.js')
@@ -35,6 +36,7 @@ function valid(data) {
     }
   }
   try{purchasing.read(data)}catch{return false}
+  if(!crm.validate(data.crm))return false
   if(!analytics.validate(data.customReports))return false
   if(!campaigns.validate(data.ads))return false
   if(!finance.validate(data.orders||[],data.settlements))return false
@@ -102,7 +104,7 @@ async function createApp(folder,invite,secure=true,lookup){
         INSERT INTO cv_audit(owner,event) VALUES(NEW.id,CASE WHEN NEW.digest<>OLD.digest THEN 'Password changed and sessions revoked' ELSE 'All sessions revoked' END);
       ELSIF NEW.revision<>OLD.revision THEN
         SELECT string_agg(v.title,', ' ORDER BY v.title) INTO label FROM
-          (VALUES ('1','catalog'),('2','competitors'),('3','keywords'),('4','images'),('6','tasks'),('7','reports'),('customReports','analytics'),
+          (VALUES ('1','catalog'),('2','competitors'),('3','keywords'),('4','images'),('6','tasks'),('7','reports'),('customReports','analytics'),('crm','customers'),
           ('orders','orders'),('stock','inventory'),('settlements','settlements'),('ads','advertising'),
           ('suppliers','suppliers'),('purchases','purchases'),('forecastAuto','automation')) AS v(k,title)
           WHERE OLD.workspace->v.k IS DISTINCT FROM NEW.workspace->v.k;
@@ -247,6 +249,7 @@ async function createApp(folder,invite,secure=true,lookup){
   const purchasesScript=read('purchases.js')
   const campaignsScript=read('campaigns.js')
   const financeScript=read('finance.js')
+  const crmScript=read('crm.js')
   const analyticsScript=read('analytics.js')
   const inventory=read('inventory.js')
   const publicAssets=new Map(Object.entries({
@@ -322,7 +325,7 @@ async function createApp(folder,invite,secure=true,lookup){
           return send(...publicAssets.get(route))
         }
         const allowed=['GET /','GET /index.html','POST /api/portal','POST /api/logout','GET /api/workspace','PUT /api/workspace','GET /api/ai','POST /api/ai','GET /api/images','POST /api/images']
-        check(allowed.includes(route)||/^GET \/(analytics|finance|campaigns|inventory|purchases|cloud)\.js$/.test(route)||/^(GET|DELETE) \/api\/images\/[a-f0-9]{64}(\?business=\d+)?$/.test(route),404,'Unavailable on this domain.')
+        check(allowed.includes(route)||/^GET \/(crm|analytics|finance|campaigns|inventory|purchases|cloud)\.js$/.test(route)||/^(GET|DELETE) \/api\/images\/[a-f0-9]{64}(\?business=\d+)?$/.test(route),404,'Unavailable on this domain.')
       }
       if(route==='GET /api/v1/openapi.json')return send(apiSpec)
       if(route==='GET /api/v1/sheets.gs'){
@@ -561,6 +564,7 @@ async function createApp(folder,invite,secure=true,lookup){
       if(route==='GET /purchases.js')return send(purchasesScript,'text/javascript; charset=utf-8')
       if(route==='GET /campaigns.js')return send(campaignsScript,'text/javascript; charset=utf-8')
       if(route==='GET /finance.js')return send(financeScript,'text/javascript; charset=utf-8')
+      if(route==='GET /crm.js')return send(crmScript,'text/javascript; charset=utf-8')
       if(route==='GET /analytics.js')return send(analyticsScript,'text/javascript; charset=utf-8')
       if(route==='GET /inventory.js')return send(inventory,'text/javascript; charset=utf-8')
       if(route==='GET /cloud.js')return send(client,'text/javascript; charset=utf-8')
