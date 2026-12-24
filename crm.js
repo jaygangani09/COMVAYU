@@ -65,6 +65,10 @@ const crm=(()=>{
   const money=v=>'₹'+(v/100n).toLocaleString('en-IN')+'.'+String(v%100n).padStart(2,'0')
   const writable=()=>!hosted||!cloud.viewer
   const due=p=>p.FollowUp&&p.FollowUp<=today()
+  function reminder(){
+    const n=d.crm?.people.filter(due).length
+    return n?'<article class="row wrap" style="margin:14px 0"><b>Customer follow-ups due · '+n+'</b>'+button('Review follow-ups',"go(15,\'Follow-ups due\')")+'</article>':''
+  }
   function view(){
     const {customers:a,free}=analyze(d)
     const metrics=[['Customers',a.length],['Repeat buyers',a.filter(c=>c.orders.size>1).length],['Delivered value',money(a.reduce((s,c)=>s+c.value,0n))],['Follow-ups due',a.filter(c=>due(c.p)).length],['Open cases',a.reduce((s,c)=>s+c.open,0)]]
@@ -108,11 +112,16 @@ const crm=(()=>{
     const action=writable()
     show(p.Name,'<p>'+E(p.ID)+' · '+E(p.Tags)+' · '+(p.Discount||0)+'% manual discount</p><div class="flex wrap">'+(action?button('Edit customer','crm.edit('+i+')'):'')+
       (p.Email?'<a href="mailto:'+E(encodeURIComponent(p.Email).replace('%40','@'))+'">'+E(p.Email)+'</a> ':'')+
-      (p.Phone?'<a rel="noopener noreferrer" target="_blank" href="https://wa.me/'+p.Phone.replace('+','')+'">WhatsApp '+E(p.Phone)+'</a>':'')+'</div><p style="white-space:pre-wrap;overflow-wrap:anywhere">'+E(p.Notes)+'</p><p>Follow-up · '+E(p.FollowUp||'None')+'</p><h3>Purchase history · '+money(value)+'</h3>'+
+      (p.Phone?'<a rel="noopener noreferrer" target="_blank" href="https://wa.me/'+p.Phone.replace('+','')+'">WhatsApp '+E(p.Phone)+'</a>':'')+'</div><p style="white-space:pre-wrap;overflow-wrap:anywhere">'+E(p.Notes)+'</p><p>Follow-up · '+E(p.FollowUp||'None')+'</p>'+(p.Discount&&Number(p.Discount)>0?'<label>Quote amount in INR<input type="number" id="crmQuote" min="0" max="999999999" step=".01"></label><p id="crmPrice" aria-live="polite"></p>':'')+'<h3>Purchase history · '+money(value)+'</h3>'+
       lines.slice().sort((a,b)=>b.Date.localeCompare(a.Date)).map(r=>'<p>'+E([r.Date,labels.get(key(r)),r.SKU,r.Status,r.Quantity+' × ₹'+r['Unit price']].join(' · '))+'</p>').join('')+
       (action&&choices.length?'<label>Unlinked order<select id="crmOrder">'+choices.map((k,j)=>'<option value="'+j+'">'+E(JSON.parse(k).join(' · '))+'</option>').join('')+'</select></label><button id="linkCustomer">Link order</button>':'')+
       '<h3>Complaints and returns</h3>'+d.crm.cases.map((c,j)=>c.id===p.ID?'<p>'+E([c.day,c.kind,c.closed?'Closed':'Open',labels.get(c.order),c.note].filter(Boolean).join(' · '))+' '+(action?button(c.closed?'Reopen':'Resolve','crm.toggle('+j+')'):'')+'</p>':'').join('')+
       (action?button('New case','crm.issue('+i+')'):''))
+    const quote=document.getElementById('crmQuote')
+    if(quote)quote.oninput=()=>{
+      const paise=quote.checkValidity()?BigInt(Math.round((quote.valueAsNumber||0)*100)):0n
+      document.getElementById('crmPrice').textContent=quote.value&&quote.checkValidity()?'After '+p.Discount+'% discount · '+money((paise*BigInt(10000-Math.round(Number(p.Discount)*100))+5000n)/10000n):'Enter a valid amount.'
+    }
     const link=document.getElementById('linkCustomer')
     if(link)link.onclick=()=>{const order=choices[document.getElementById('crmOrder').value];if(confirm('Link '+JSON.parse(order).join(' · ')+' to '+p.Name+'?'))commit(merge(d,[],[{order,id:p.ID}]))}
   }
@@ -133,7 +142,7 @@ const crm=(()=>{
     })
     document.getElementById('crmSample').onclick=()=>download('customers-template.csv',makeCSV([fields]))
   }
-  return {view,edit,open,issue,upload,validate,merge,key,
+  return {reminder,view,edit,open,issue,upload,validate,merge,key,
     toggle(j){const x=structuredClone(d.crm);x.cases[j].closed=!x.cases[j].closed;commit(x)},
     refresh(){document.getElementById('customerRows').innerHTML=rows(analyze(d).customers)},
     exportData(){if(writable())download('customers.csv',makeCSV([fields,...(d.crm?.people||[]).map(p=>fields.map(k=>p[k]))]))},
