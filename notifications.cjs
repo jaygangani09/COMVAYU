@@ -83,7 +83,7 @@ module.exports=async function notifications({vault,service=async()=>true,sql,one
       const renew=s.renews&&!s.stopping&&s.status==='active'
       const date=renew?s.renews:s.expires
       const remaining=date-Date.now()
-      const title=remaining<=0?'Subscription term ended':renew?'Upcoming renewal':'Subscription expiring'
+      const title=s.status==='trial'?(remaining<=0?'Trial ended':'Trial expiring'):remaining<=0?'Subscription term ended':renew?'Upcoming renewal':'Subscription expiring'
       await add(sql,s.owner,'Subscriptions',title,s.plan+' · '+date.toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST',
         [s.id,title,date.getTime(),remaining<=86400000?1:7].join(':'))
     }

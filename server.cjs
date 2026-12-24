@@ -148,7 +148,7 @@ async function createApp(folder,invite,secure=true,lookup){
     Meesho:!!(account&&env.MEESHO_BRIDGE_SECRET?.length>=32)
   }
   async function market(account,name){
-    if(!await service(name))return false
+    if(!await service(name)||!await billing.allowed(account,name))return false
     const custom=await vault.get(account,name)
     return custom===null?account===env.MARKETPLACE_OWNER_ID&&enabled[name]&&env:custom
   }
@@ -283,11 +283,11 @@ async function createApp(folder,invite,secure=true,lookup){
   const service=(name,q)=>administration.service(name,q)
   const notifications=await require('./notifications.cjs')({vault,service,sql,one,redis,check,body,locked})
   const billing=await require('./billing.cjs')({vault,service,notifications,sql,one,redis,locked,check,body})
-  const branding=await require('./branding.cjs')({vault,service,sql,one,check,body,token,redis,hash,audit,lookup})
+  const branding=await require('./branding.cjs')({billing,vault,service,sql,one,check,body,token,redis,hash,audit,lookup})
   const administration=await require('./admin.cjs')({vault,branding,notifications,billing,sql,one,redis,read,check,body,token,hash,secretDigest,audit,locked,backupHealth,enabled,ai,secure,folder})
   const teams=await require('./teams.cjs')({notifications,billing,sql,one,token,check,body,locked,root:administration.root})
   await branding.setup()
-  const integrations=await require('./integrations.cjs')({sql,one,redis,check,body,token,hash,locked,teams,valid,notifications,administration})
+  const integrations=await require('./integrations.cjs')({billing,sql,one,redis,check,body,token,hash,locked,teams,valid,notifications,administration})
   const sheets=read('sheets.gs'),apiSpec=JSON.parse(read('openapi.json'))
   const server=http.createServer(async(req,res)=>{
     if(secure)res.setHeader('Strict-Transport-Security','max-age=31536000')

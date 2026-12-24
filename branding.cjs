@@ -3,7 +3,7 @@ const {resolveTxt}=require('node:dns').promises
 const {isIP}=require('node:net')
 const canonical='comvayu-production.up.railway.app'
 const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-module.exports=async function branding({vault,service,sql,one,check,body,token,redis,hash,audit,lookup=resolveTxt}){
+module.exports=async function branding({billing,vault,service,sql,one,check,body,token,redis,hash,audit,lookup=resolveTxt}){
   const setup=()=>sql(`ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS branding jsonb;
     ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS hostname text;
     ALTER TABLE cv_businesses ADD COLUMN IF NOT EXISTS challenge text;
@@ -16,7 +16,7 @@ module.exports=async function branding({vault,service,sql,one,check,body,token,r
       AND NOT coalesce((u.access_policy->>'archived')::boolean,false)
       AND NOT coalesce((u.access_policy->>'staff')::boolean,false)
       AND NOT coalesce((u.access_policy->>'auditor')::boolean,false)`
-  const allowed=async owner=>await service('Domains')&&(await vault.get(owner,'Domains'))!==false
+  const allowed=async owner=>await billing.allowed(owner,'Domains')&&await service('Domains')&&(await vault.get(owner,'Domains'))!==false
   async function resolve(host){
     if(mainHost(host))return null
     check(await service('Domains'),404,'Domain unavailable.')

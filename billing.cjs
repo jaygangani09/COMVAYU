@@ -47,17 +47,58 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
     await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',admin,'Pricing · '+kind+' · '+code+' updated')
     return {ok:true}
   }
+  const features=['Amazon','Flipkart','Meesho','API','Domains']
+  const allowed=async(owner,key,q=sql)=>!(await limits(owner,q)).disabled?.includes(key)
+  async function report(){
+    const metrics=await one(`WITH current_terms AS (
+      SELECT DISTINCT ON(owner) * FROM cv_subscriptions ORDER BY owner,id DESC
+    ) SELECT count(*) FILTER(WHERE expires>now()) AS active,
+      count(*) FILTER(WHERE status='trial' AND expires>now()) AS trials,
+      count(*) FILTER(WHERE status IN ('pending','halted')) AS failed,
+      coalesce(round(sum(price::numeric / CASE WHEN cycle='yearly' THEN 12 ELSE 1 END)
+        FILTER(WHERE provider IS NOT NULL AND status='active' AND NOT stopping AND expires>now())),0) AS mrr,
+      (SELECT coalesce(sum(amount),0) FROM cv_payments) AS gross,
+      (SELECT coalesce(sum((config->>'amount')::bigint),0) FROM cv_pricing WHERE kind='refund' AND config->>'status'='Recorded') AS refunds
+      FROM current_terms`)
+    const requests=(await sql(`SELECT u.name,p.kind,p.code,p.config FROM cv_pricing p JOIN cv_users u ON u.id::text=p.config->>'owner'
+      WHERE p.kind IN ('change','refund') AND p.config->>'status'='Pending' ORDER BY p.id`)).rows
+    return {metrics,requests}
+  }
+  async function discounts(q){
+    const best={}
+    for(const [code,c] of Object.entries(await catalog(q,'coupon'))){
+      if(c.auto&&c.active&&c.until>Date.now()&&(!best[c.plan]||best[c.plan].percent<c.percent))best[c.plan]={code,percent:c.percent}
+    }
+    return best
+  }
   async function pricing(admin,d){
-    if(d.action==='list')return {plans:await catalog(),coupons:await catalog(sql,'coupon'),proposals}
+    if(d.action==='list')return {...await report(),features,plans:await catalog(),coupons:await catalog(sql,'coupon'),proposals}
+    if(d.action==='resolve'){
+      check(['refund','change'].includes(d.kind)&&typeof d.code==='string',400,'Invalid request.')
+      return locked(admin,async(_,q)=>{
+        const r=(await q("SELECT config FROM cv_pricing WHERE kind=$1 AND code=$2 FOR UPDATE",d.kind,d.code)).rows[0]?.config
+        check(r?.status==='Pending'&&r.created===d.created,409,'Refresh requests.')
+        if(d.accept&&d.kind==='refund'){
+          check(typeof d.reference==='string'&&/^[A-Za-z0-9_-]{3,64}$/.test(d.reference),400,'Enter the completed refund reference.')
+          check(!(await q("SELECT 1 FROM cv_pricing WHERE kind='refund' AND config->>'reference'=$1",d.reference)).rowCount,409,'Reference already used.')
+          r.reference=d.reference
+        }
+        r.status=d.accept?(d.kind==='refund'?'Recorded':'Reviewed'):'Declined'
+        await notifications.add(q,r.owner,d.kind==='refund'?'Payments':'Subscriptions',d.kind==='refund'?'Refund update':'Plan request',d.code+' · '+r.status)
+        return save(q,d.kind,d.code,r,admin)
+      })
+    }
     return locked(admin,async(_,q)=>{
       const all=await catalog(q),p=d.plan
       check(valid(p),400,'Use a plan name starting with a capital letter.')
       if(d.action==='coupon'){
         check(all[p]&&p!=='Free'&&typeof d.code==='string'&&/^[A-Z0-9_-]{3,24}$/.test(d.code)&&Number.isInteger(d.percent)&&d.percent>=1&&d.percent<=99&&Number.isInteger(d.days)&&d.days>=1&&d.days<=365,400,'Check coupon details.')
-        return save(q,'coupon',d.code,{plan:p,percent:d.percent,until:Date.now()+d.days*86400000,active:d.active===true},admin)
+        return save(q,'coupon',d.code,{plan:p,auto:d.auto===true,percent:d.percent,until:Date.now()+d.days*86400000,active:d.active===true},admin)
       }
       check(d.action==='plan'&&(d.create?!Object.keys(all).some(n=>n.toLowerCase()===p.toLowerCase())&&Object.keys(all).length<64:!!all[p]),409,'Check plan name or refresh pricing.')
-      const value={active:p==='Free'||d.active===true}
+      const trialDays=d.trialDays??0
+      check(Number.isInteger(trialDays)&&trialDays>=0&&trialDays<=90,400,'Trial length must be 0–90 days.')
+      const value={disabled:features.filter(k=>Array.isArray(d.disabled)&&d.disabled.includes(k)),trialDays:p==='Free'?0:trialDays,active:p==='Free'||d.active===true}
       for(const k of Object.keys(plans.Free)){
         check(Number.isInteger(d[k])&&d[k]>=(k==='businesses'?1:0)&&d[k]<=1000000,400,'Invalid limit for '+k)
         value[k]=d[k]
@@ -139,7 +180,8 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
       FROM cv_users WHERE id=$1`,owner)
     check(usage,404,'Account unavailable.')
     const [text,images]=await redis.mGet(['cv:ai:'+owner+':text','cv:ai:'+owner+':images'])
-    const payments=(await sql(`SELECT p.payment,p.invoice,p.amount,p.paid,s.plan,s.cycle FROM cv_payments p
+    const payments=(await sql(`SELECT p.payment,p.invoice,p.amount,p.paid,s.plan,s.cycle,r.config->>'status' AS refund FROM cv_payments p
+      LEFT JOIN cv_pricing r ON r.kind='refund' AND r.code=p.payment
       JOIN cv_subscriptions s ON p.subscription=s.id WHERE s.owner=$1 ORDER BY paid DESC`,owner)).rows
     const history=(await sql('SELECT plan,cycle,created,status,expires FROM cv_subscriptions WHERE owner=$1 ORDER BY id DESC LIMIT 20',owner)).rows
     const prices={},offers={},all=await catalog(),overrides=await rates(owner)
@@ -153,7 +195,9 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
       if(!offers[p+c]||offers[p+c]===remote)prices[p+c]=remote
     })))
     const usageAI=(await sql("SELECT kind,provider,count(*) AS count,sum(paise) AS total FROM cv_ai_usage WHERE owner=$1 AND created>=date_trunc('month',now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' GROUP BY kind,provider ORDER BY kind,provider",owner)).rows
-    return {offers,overrides:admin?overrides:undefined,usageAI,plan,plans,prices,history,payments,customerMode:active&&customer?customer.CUSTOMER_KEY_ID.split('_')[1]:null,mode:checkout?mode:'manual',
+    const trialUsed=!!await one("SELECT 1 FROM cv_pricing WHERE kind='trial' AND code=$1",String(owner))
+    const request=(await one("SELECT config FROM cv_pricing WHERE kind='change' AND code=$1",String(owner)))?.config
+    return {trialUsed,request,discounts:await discounts(sql),offers,overrides:admin?overrides:undefined,usageAI,plan,plans,prices,history,payments,customerMode:active&&customer?customer.CUSTOMER_KEY_ID.split('_')[1]:null,mode:checkout?mode:'manual',
       limits:{...all[plan],...aiLimits(all[plan],usage.access_policy)},
       used:{text:Number(text),images:Number(images),businesses:Number(usage.businesses),seats:Number(usage.seats),storage:Number(usage.bytes)/1048576},
       subscription:sub&&{plan:sub.plan,cycle:sub.cycle,status:!sub.provider&&sub.plan!=='Free'&&plan==='Free'?'expired':sub.status,
@@ -187,6 +231,12 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
         await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',owner,event)
         if(admin)await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',admin,'Account '+owner+' · '+event)
       }
+      if(action==='refund'&&!admin){
+        const payment=(await q('SELECT p.amount FROM cv_payments p JOIN cv_subscriptions s ON s.id=p.subscription WHERE s.owner=$1 AND p.payment=$2',owner,String(input.payment))).rows[0]
+        check(payment,404,'Payment unavailable.')
+        check(!(await q("SELECT 1 FROM cv_pricing WHERE kind='refund' AND code=$1",String(input.payment))).rowCount,409,'Refund already requested.')
+        return save(q,'refund',String(input.payment),{owner:String(owner),amount:payment.amount,created:Date.now(),status:'Pending'},owner)
+      }
       if(action==='cancel'){
         check(ongoing(sub)&&!sub.stopping,409,'No recurring subscription to cancel.')
         const defer=sub.status==='active'
@@ -208,15 +258,26 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
       check(!ongoing(sub),409,'End the Razorpay subscription before changing plans.')
       check(valid(plan)&&all[plan]&&all[plan].active!==false&&cycles.includes(cycle),400,'Choose a valid plan and cycle.')
       let due=overrides[plan+cycle]??all[plan][cycle]
-      if(admin){
-        const trial=action==='trial',paid=action==='payment'
+      const automatic=(await discounts(q))[plan]
+      if(action==='request'&&!admin){
+        check(plan!=='Free'&&due,409,'No published price.')
+        const amount=Math.round(due*(100-(automatic?.percent||0))/100)
+        check(input.amount===amount,409,'Price changed. Refresh billing.')
+        return save(q,'change',String(owner),{owner:String(owner),plan,cycle,amount,created:Date.now(),status:'Pending'},owner)
+      }
+      const start=!admin&&action==='startTrial'&&all[plan].trialDays>0
+      const leave=!admin&&action==='downgrade'&&plan==='Free'&&effective(sub)!=='Free'
+      if(admin||start||leave){
+        const trial=start||action==='trial',paid=action==='payment'
+        if(start)input.days=all[plan].trialDays
         if(trial){
           check(plan!=='Free'&&effective(sub)==='Free'&&Number.isInteger(input.days)&&input.days>=1&&input.days<=90,400,'Choose 1–90 trial days for a Free seller.')
           check(!(await q("SELECT 1 FROM cv_pricing WHERE kind='trial' AND code=$1",String(owner))).rowCount,409,'Trial already used.')
-          await save(q,'trial',String(owner),{plan},admin)
+          await save(q,'trial',String(owner),{plan},admin||owner)
         }
         if(paid){
           check(due&&typeof input.reference==='string'&&/^[A-Za-z0-9_-]{3,60}$/.test(input.reference),400,'Publish a price or set an override and enter a payment reference.')
+          if(!input.coupon&&automatic)input.coupon=automatic.code
           if(input.coupon){
             const discount=(await catalog(q,'coupon'))[input.coupon]
             check(discount?.active&&discount.plan===plan&&discount.until>Date.now(),400,'Invalid or expired coupon.')
@@ -224,7 +285,7 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
           }
           check(rupees(input.amount)===due,409,'Expected payment ₹'+(due/100).toFixed(2))
         }
-        check(trial||paid||action==='grant'||action==='renew',400,'Choose a subscription action.')
+        check(leave||trial||paid||action==='grant'||action==='renew',400,'Choose a subscription action.')
         const renew=action==='renew'||(paid&&sub?.plan===plan&&sub.cycle===cycle&&!sub.provider)
         check(!renew||(sub?.plan===plan&&sub?.cycle===cycle&&!sub.provider&&plan!=='Free'),409,'Select the current manual plan and cycle to extend.')
         const end=trial?new Date(Date.now()+input.days*86400000):plan==='Free'?null:nextPeriod(renew&&sub.expires>new Date()?sub.expires:new Date(),cycle)
@@ -289,5 +350,5 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
     })
     return {ok:true}
   }
-  return {catalog,pricing,plans,configured:platform.configured,mode:platform.ready?platform.mode:null,limits,aiPolicy,aiLimits,capacity,summary,manage,webhook}
+  return {allowed,catalog,pricing,plans,configured:platform.configured,mode:platform.ready?platform.mode:null,limits,aiPolicy,aiLimits,capacity,summary,manage,webhook}
 }

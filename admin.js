@@ -307,26 +307,41 @@ el('invite').onclick=()=>dialog('Invite user','<label>New username<input name="n
 async function pricingPage(){
   const host=el('content')
   host.innerHTML='<article>Loading plans…</article>'
-  const {plans,proposals,coupons}=await api('api/pricing',{action:'list'})
+  const {plans,proposals,coupons,metrics,requests,features}=await api('api/pricing',{action:'list'})
   if(page!==7)return
   const limits={text:'AI text per hour',images:'Images per day',businesses:'Businesses',seats:'Employee seats',storage:'Storage in MB'}
   const price=n=>'₹'+(n/100).toLocaleString('en-IN')
-  host.innerHTML='<article><div class="row"><h2>Subscription plans</h2><button class="primary" id="addPlan">New plan</button></div><p>Publishing updates limits immediately. Inactive plans keep existing access until expiry. Existing Razorpay agreements retain their prices.</p><p>Use Users → Billing for individual prices, trials and payments.</p></article><div class="cards">'+
+  const money=n=>'₹'+(Number(n)/100).toLocaleString('en-IN')
+  host.innerHTML='<div class="cards">'+[['Active terms',metrics.active],['Trials',metrics.trials],['Payment issues',metrics.failed],['Recurring MRR',money(metrics.mrr)],['Gross receipts',money(metrics.gross)],['Recorded refunds',money(metrics.refunds)]].map(([label,value])=>'<article>'+label+'<b>'+value+'</b></article>').join('')+'</div>'+
+    '<article><h2>Billing requests</h2><p>MRR includes active recurring payments normalized monthly. Receipts and refunds are lifetime totals. Apply changes in Users → Billing before marking reviewed.</p>'+
+    (requests.map(({name,kind,code,config:r},i)=>'<div class="row line">'+escapeText(name)+' · '+(kind==='refund'?'Refund '+escapeText(code):r.plan+' · '+r.cycle)+' · '+money(r.amount)+'<button data-reviewbill="'+i+'">'+(kind==='refund'?'Record completed refund':'Mark reviewed')+'</button><button data-denybill="'+i+'">Decline</button></div>').join('')||'No pending requests.')+'</article>'+
+    '<article><div class="row"><h2>Subscription plans</h2><button class="primary" id="addPlan">New plan</button></div><p>Publishing updates limits immediately. Inactive plans keep existing access until expiry. Existing Razorpay agreements retain their prices.</p><p>Use Users → Billing for individual prices, trials and payments.</p></article><div class="cards">'+
     Object.entries(plans).map(([name,v])=>'<article><h2>'+name+'</h2><p>'+(v.active===false?'Inactive':'Active')+'</p>'+
       (name==='Free'?'₹0':v.monthly?price(v.monthly)+' / month · '+price(v.yearly)+' / year':'Draft rates · ₹'+proposals[name][0]+' / month · ₹'+proposals[name][1]+' / year')+
       Object.entries(limits).map(([k,label])=>line(label,v[k])).join('')+'<button data-editplan="'+name+'">Edit plan</button></article>').join('')+
     '</div><article><div class="row"><h2>Manual payment coupons</h2><button id="addCoupon">New coupon</button></div><p>Reusable until expiry. One discount per payment, applied after seller pricing.</p>'+
-    Object.entries(coupons).map(([code,c])=>'<div class="row line">'+code+' · '+c.plan+' · '+c.percent+'% · '+(c.active?'Expires '+when(c.until):'Disabled')+(c.active?'<button data-disable="'+code+'">Disable</button>':'')+'</div>').join('')+'</article>'
+    Object.entries(coupons).map(([code,c])=>'<div class="row line">'+code+(c.auto?' · Automatic':'')+' · '+c.plan+' · '+c.percent+'% · '+(c.active?'Expires '+when(c.until):'Disabled')+(c.active?'<button data-disable="'+code+'">Disable</button>':'')+'</div>').join('')+'</article>'
+  host.querySelectorAll('[data-reviewbill],[data-denybill]').forEach(b=>b.onclick=()=>{
+    const accept=b.dataset.reviewbill!==undefined
+    const {kind,code,config}=requests[b.dataset.reviewbill??b.dataset.denybill]
+    const refund=accept&&kind==='refund'
+    dialog(b.textContent,refund?'<p>Complete the refund externally first. This only records it and leaves access unchanged.</p><label>Refund reference<input required name="reference"></label>':'<p>This updates the request status only.</p>','Confirm',async(f,pop)=>{
+      await api('api/pricing',{action:'resolve',kind,code,accept,created:config.created,reference:f.get('reference')})
+      pop.close()
+    })
+  })
   function edit(name){
     const v=plans[name]||plans.Basic
     const prices=name&&proposals[name]
     dialog(name?'Edit '+name:'New plan',(name?'':'<label>Plan name<input required name="plan" pattern="[A-Z][A-Za-z0-9_\\-]{1,23}" placeholder="Starter"></label>')+
       (name==='Free'?'':['monthly','yearly'].map((k,i)=>'<label>INR · '+k+'<input required type="number" min="1" step=".01" name="'+k+'" value="'+(name&&v[k]?v[k]/100:prices?.[i]??'')+'"></label>').join('')+
       '<label><input type="checkbox" name="active" '+(!name||v.active!==false?'checked':'')+'> Active for new terms</label>')+
+      (name==='Free'?'':'<label>Self-service trial days · 0 disables<input name="trialDays" type="number" min="0" max="90" required value="'+(name?v.trialDays||0:0)+'"></label>')+
+      '<fieldset><legend>Included connections</legend>'+features.map(k=>'<label><input type="checkbox" name="feature" value="'+k+'" '+(!v.disabled?.includes(k)?'checked':'')+'> '+k+'</label>').join('')+'</fieldset>'+
       '<p>Set a limit to zero to disable that feature. At least one business is required.</p>'+
       Object.entries(limits).map(([k,label])=>'<label>'+label+'<input type="number" required min="'+(k==='businesses'?1:0)+'" max="1000000" name="'+k+'" value="'+v[k]+'"></label>').join(''),
       'Publish plan',async(f,pop)=>{
-        const data={action:'plan',plan:name||f.get('plan'),create:!name,active:f.has('active'),monthly:f.get('monthly'),yearly:f.get('yearly')}
+        const data={action:'plan',disabled:features.filter(k=>!f.getAll('feature').includes(k)),trialDays:Number(f.get('trialDays')),plan:name||f.get('plan'),create:!name,active:f.has('active'),monthly:f.get('monthly'),yearly:f.get('yearly')}
         for(const k in limits)data[k]=Number(f.get(k))
         await api('api/pricing',data)
         pop.close()
@@ -338,10 +353,10 @@ async function pricingPage(){
     const code=b.dataset.disable
     api('api/pricing',{...coupons[code],code,action:'coupon',days:1,active:false}).then(loadState).catch(error)
   })
-  el('addCoupon').onclick=()=>dialog('New discount','<label>Code<input required name="code" minlength="3" maxlength="24"></label><label>Plan<select name="plan">'+Object.keys(plans).slice(1).map(n=>'<option>'+n+'</option>').join('')+'</select></label><label>Discount %<input type="number" required min="1" max="99" name="percent"></label><label>Valid days<input type="number" required min="1" max="365" value="30" name="days"></label>','Create coupon',async(f,pop)=>{
+  el('addCoupon').onclick=()=>dialog('New discount','<label>Code<input required name="code" minlength="3" maxlength="24"></label><label>Plan<select name="plan">'+Object.keys(plans).slice(1).map(n=>'<option>'+n+'</option>').join('')+'</select></label><label><input type="checkbox" name="auto"> Automatically apply to manual payments</label><label>Discount %<input type="number" required min="1" max="99" name="percent"></label><label>Valid days<input type="number" required min="1" max="365" value="30" name="days"></label>','Create coupon',async(f,pop)=>{
     const code=f.get('code').trim().toUpperCase()
     if(coupons[code])throw Error('Choose a unique code.')
-    await api('api/pricing',{action:'coupon',code,active:true,plan:f.get('plan'),percent:Number(f.get('percent')),days:Number(f.get('days'))})
+    await api('api/pricing',{action:'coupon',auto:f.has('auto'),code,active:true,plan:f.get('plan'),percent:Number(f.get('percent')),days:Number(f.get('days'))})
     pop.close()
   })
 }
@@ -373,7 +388,7 @@ async function showBilling(u){
     const form=el('popup').querySelector('form')
     const update=()=>{
       const f=new FormData(form),op=f.get('operation'),key=f.get('plan')+f.get('cycle')
-      el('quote').textContent=(data.overrides[key]?'Seller rate':'Plan rate')+' · '+(data.offers[key]?'₹'+data.offers[key]/100:f.get('plan')==='Free'?'₹0':'Unpublished')+(op==='override'?' · Clear amount to remove override.':'')
+      el('quote').textContent=(data.discounts[f.get('plan')]?data.discounts[f.get('plan')].percent+'% automatic manual discount · ':'')+(data.overrides[key]?'Seller rate':'Plan rate')+' · '+(data.offers[key]?'₹'+data.offers[key]/100:f.get('plan')==='Free'?'₹0':'Unpublished')+(op==='override'?' · Clear amount to remove override.':'')
       el('amountFields').hidden=!['payment','override'].includes(op)
       el('paymentFields').hidden=op!=='payment'
       el('trialFields').hidden=op!=='trial'

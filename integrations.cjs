@@ -7,7 +7,7 @@ const scopes=[...resources.map(name=>name+':read'),'orders:import']
 const fields={orderId:'Order ID',sku:'SKU',marketplace:'Marketplace',date:'Date',quantity:'Quantity',unitPrice:'Unit price',status:'Status'}
 const projectOrder=r=>Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,r[v]]))
 const safe=v=>typeof v==='string'||typeof v==='number'?String(v):''
-module.exports=async function integrations({sql,one,redis,check,body,token,hash,locked,teams,valid,notifications,administration}){
+module.exports=async function integrations({billing,sql,one,redis,check,body,token,hash,locked,teams,valid,notifications,administration}){
   await sql(`CREATE TABLE IF NOT EXISTS cv_api_keys(
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     business bigint NOT NULL REFERENCES cv_businesses(id) ON DELETE CASCADE,
@@ -37,6 +37,7 @@ module.exports=async function integrations({sql,one,redis,check,body,token,hash,
         return {ok:true}
       }
       const {label,permissions,days}=input
+      check(await billing.allowed(actor.id,'API',q),403,'Public API unavailable on this plan.')
       check(input.action==='create'&&typeof label==='string'&&label.trim()&&label.length<=60&&[7,30,90].includes(days),400,'Choose a label and expiry.')
       check(Array.isArray(permissions)&&permissions.length&&permissions.every(p=>scopes.includes(p))&&new Set(permissions).size===permissions.length,400,'Select valid permissions.')
       const active=await q('SELECT id FROM cv_api_keys WHERE business=$1 AND revoked IS NULL AND expires>now()',id)
@@ -67,6 +68,7 @@ module.exports=async function integrations({sql,one,redis,check,body,token,hash,
     check(count<=120,429,'Request limit reached.')
     check(key.scopes.includes(write?'orders:import':name+':read'),403,'Missing permission.')
     check(!(await administration.settings()).maintenance,503,'Maintenance in progress.')
+    check(await billing.allowed(key.owner,'API'),403,'Public API unavailable on this plan.')
     const owner={id:key.owner,access_policy:key.access_policy}
     const b=await teams.resolve(owner,key.business)
     check(b.role==='Owner',403,'Business unavailable.')

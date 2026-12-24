@@ -723,15 +723,24 @@ cloud.billing=async function(cycle='monthly'){
     const metrics=Object.keys(labels).map(k=>'<div style="padding:6px 0">'+labels[k]+' · <b>'+Number(used[k].toFixed(2))+' / '+limits[k]+'</b><progress style="display:block;width:100%;accent-color:#6146db" max="'+(limits[k]||1)+'" value="'+used[k]+'"></progress></div>').join('')
     const offers=Object.entries(plans).map(([name,p])=>{
       const amount=data.offers[name+cycle]??prices[name+cycle]
+      const discount=data.discounts[name]
+      const quote=Math.round(amount*(100-(discount?.percent||0))/100)
+      const buttons=s?.managed?'':(name==='Free'&&plan!=='Free'?'<button data-change="downgrade" data-tier="Free">Switch to Free now</button>':'')+
+        (p.trialDays&&!data.trialUsed&&plan==='Free'?'<button data-change="startTrial" data-tier="'+name+'">Try '+p.trialDays+' days</button>':'')+
+        (name!=='Free'&&data.offers[name+cycle]?'<button data-change="request" data-tier="'+name+'" data-amount="'+quote+'">Request '+(name===plan?'renewal':'plan')+' · '+money(quote)+(discount?' ('+discount.percent+'% off)':'')+'</button>':'')
       return row+'<div><b>'+name+'</b> · '+(name==='Free'?'₹0':amount?money(amount)+' '+cycle:'Contact administrator')+
         '<p>'+p.businesses+' businesses · '+p.seats+' seats · '+p.storage+' MB<br>'+p.text+' AI text/hour · '+p.images+' images/day</p></div>'+
+        (p.disabled?.length?'<small>Excluded · '+p.disabled.join(', ')+'</small>':'')+buttons+
         (name===plan?'<span class="pill">Current</span>':prices[name+cycle]&&!s?.managed&&plan==='Free'?'<button class="primary" data-plan="'+name+'">Subscribe</button>':'')+'</div>'
     }).join('')
-    const payments=data.payments.map((p,i)=>row+'<div><b>'+money(p.amount)+' · '+E(p.plan)+'</b><br>'+date(p.paid)+' IST<br><small>'+E(p.payment)+' · '+E(p.invoice||'Paid · receipt available')+'</small></div><button data-receipt="'+i+'">Receipt</button>'+(p.invoice?'<button data-invoice="'+i+'">View invoice</button>':'')+'</div>').join('')
+    const payments=data.payments.map((p,i)=>row+'<div><b>'+money(p.amount)+' · '+E(p.plan)+'</b><br>'+date(p.paid)+' IST<br><small>'+E(p.payment)+' · '+E(p.invoice||'Paid · receipt available')+'</small></div><button data-receipt="'+i+'">Receipt</button>'+(p.refund?'Refund · '+E(p.refund):'<button data-refund="'+i+'">Request refund</button>')+(p.invoice?'<button data-invoice="'+i+'">View invoice</button>':'')+'</div>').join('')
     show('Billing and usage','<div id="billingPanel"><p>Personal account · '+E(this.name)+' · '+(data.mode==='manual'?'Online checkout unavailable':E(data.mode)+' mode')+'</p>'+
       '<h3>'+plan+' plan</h3>'+(s?'<p>'+E(s.plan)+' · '+E(s.cycle)+' · '+E(s.status)+(s.stopping?' · renewal stopped':'')+'<br>Term ends · '+date(s.expires)+' IST'+(s.renews?'<br>Next charge · '+date(s.renews)+' IST':'')+'</p>':'')+
       (s?.checkout?'<a target="_blank" rel="noopener" href="'+E(s.checkout)+'">Resume checkout</a> ':'')+
       (s?.managed&&!s.stopping?'<button data-cancel>Cancel subscription</button>':'')+
+      (data.request?'<p>Latest request · '+E(data.request.plan)+' · '+E(data.request.cycle)+' · '+money(data.request.amount)+' · '+E(data.request.status)+'</p>':'')+
+      (['pending','halted'].includes(s?.status)?'<p role="status">Payment failed. Review your payment method with Razorpay.</p>':'')+
+      '<p>Requests need manual verification and replace your previous request. Discounts apply only to manual payments. Trials end automatically without a charge.</p>'+
       metrics+'<p>Seats include pending invites per business. Account restrictions may lower AI limits.</p><hr>'+
       '<label>Billing cycle<select id="cycle" aria-label="Billing cycle"><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select></label>'+offers+
       (data.customerMode?'<h3>Customer payment link · '+E(data.customerMode)+'</h3><label>Amount in INR<input id="linkAmount" type="number" min="1" step="0.01"></label><button data-link>Create link</button><p id="linkResult" style="overflow-wrap:anywhere"></p>':'')+
@@ -772,6 +781,14 @@ cloud.billing=async function(cycle='monthly'){
           }
           btn.disabled=false
           return
+        }
+        const {change,tier,refund}=btn.dataset
+        if(change||refund!==undefined){
+          const question=change==='downgrade'?'End your current term immediately without a refund?':change==='startTrial'?'Start your one-time trial on '+tier+'?':change==='request'?'Request '+tier+' · '+cycle+' for '+money(btn.dataset.amount)+'? No payment will be taken.':'Request a full refund for '+data.payments[refund].payment+'?'
+          if(!confirm(question)){btn.disabled=false;return}
+          const body=change?{action:change,plan:tier,cycle,amount:Number(btn.dataset.amount)}:{action:'refund',payment:data.payments[refund].payment}
+          await this.request('/api/billing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+          return this.billing(cycle)
         }
         const payload=name?{action:'subscribe',plan:name,cycle,amount:prices[name+cycle]}:invoice!==undefined?{action:'invoice',payment:data.payments[invoice].payment}:{action:'cancel'}
         const result=await this.request('/api/billing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
