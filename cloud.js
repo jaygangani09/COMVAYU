@@ -722,12 +722,12 @@ cloud.billing=async function(cycle='monthly'){
     const labels={text:'AI text / hour',images:'AI images / day',storage:'Storage · MB',businesses:'Businesses',seats:'Employee seats'}
     const metrics=Object.keys(labels).map(k=>'<div style="padding:6px 0">'+labels[k]+' · <b>'+Number(used[k].toFixed(2))+' / '+limits[k]+'</b><progress style="display:block;width:100%;accent-color:#6146db" max="'+(limits[k]||1)+'" value="'+used[k]+'"></progress></div>').join('')
     const offers=Object.entries(plans).map(([name,p])=>{
-      const amount=prices[name+cycle]
+      const amount=data.offers[name+cycle]??prices[name+cycle]
       return row+'<div><b>'+name+'</b> · '+(name==='Free'?'₹0':amount?money(amount)+' '+cycle:'Contact administrator')+
         '<p>'+p.businesses+' businesses · '+p.seats+' seats · '+p.storage+' MB<br>'+p.text+' AI text/hour · '+p.images+' images/day</p></div>'+
-        (name===plan?'<span class="pill">Current</span>':amount&&!s?.managed&&plan==='Free'?'<button class="primary" data-plan="'+name+'">Subscribe</button>':'')+'</div>'
+        (name===plan?'<span class="pill">Current</span>':prices[name+cycle]&&!s?.managed&&plan==='Free'?'<button class="primary" data-plan="'+name+'">Subscribe</button>':'')+'</div>'
     }).join('')
-    const payments=data.payments.map((p,i)=>row+'<div><b>'+money(p.amount)+' · '+E(p.plan)+'</b><br>'+date(p.paid)+' IST<br><small>'+E(p.payment)+' · '+E(p.invoice||'No invoice ID')+'</small></div>'+(p.invoice?'<button data-invoice="'+i+'">View invoice</button>':'')+'</div>').join('')
+    const payments=data.payments.map((p,i)=>row+'<div><b>'+money(p.amount)+' · '+E(p.plan)+'</b><br>'+date(p.paid)+' IST<br><small>'+E(p.payment)+' · '+E(p.invoice||'Paid · receipt available')+'</small></div><button data-receipt="'+i+'">Receipt</button>'+(p.invoice?'<button data-invoice="'+i+'">View invoice</button>':'')+'</div>').join('')
     show('Billing and usage','<div id="billingPanel"><p>Personal account · '+E(this.name)+' · '+(data.mode==='manual'?'Online checkout unavailable':E(data.mode)+' mode')+'</p>'+
       '<h3>'+plan+' plan</h3>'+(s?'<p>'+E(s.plan)+' · '+E(s.cycle)+' · '+E(s.status)+(s.stopping?' · renewal stopped':'')+'<br>Term ends · '+date(s.expires)+' IST'+(s.renews?'<br>Next charge · '+date(s.renews)+' IST':'')+'</p>':'')+
       (s?.checkout?'<a target="_blank" rel="noopener" href="'+E(s.checkout)+'">Resume checkout</a> ':'')+
@@ -740,6 +740,16 @@ cloud.billing=async function(cycle='monthly'){
       '<h3>Subscription history</h3>'+data.history.map(h=>'<p>'+date(h.created)+' · '+E(h.plan)+' · '+E(h.cycle)+' · '+E(h.status)+'</p>').join('')+
       '<p role="alert"></p><button data-refresh>Refresh billing</button></div>')
     const panel=document.getElementById('billingPanel')
+    panel.querySelectorAll('[data-receipt]').forEach(b=>b.onclick=e=>{
+      e.stopPropagation()
+      const p=data.payments[b.dataset.receipt]
+      const url=URL.createObjectURL(new Blob([['COMVAYU · Payment receipt',this.name,p.payment,date(p.paid)+' IST',p.plan+' · '+p.cycle,'Paid '+money(p.amount)].join('\n')],{type:'text/plain;charset=utf-8'}))
+      const a=document.createElement('a')
+      a.href=url
+      a.download='COMVAYU-receipt-'+p.payment+'.txt'
+      a.click()
+      setTimeout(()=>URL.revokeObjectURL(url),30000)
+    })
     const select=panel.querySelector('select')
     select.value=cycle
     select.onchange=()=>this.billing(select.value)

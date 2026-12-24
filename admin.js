@@ -221,9 +221,11 @@ async function tokenizer(){
 function render(){
   const queue=state.users.filter(u=>u.review==='waiting')
   tabs[6]='Tokenizer'
+  tabs[7]='Plans & pricing'
   tabs[5]='Requests ('+queue.length+')'
-  el('nav').innerHTML=tabs.slice(0,admin?7:4).map((s,i)=>'<button data-tab="'+i+'" class="'+(i===page?'on':'')+'">'+s+'</button>').join('')
+  el('nav').innerHTML=tabs.slice(0,admin?8:4).map((s,i)=>'<button data-tab="'+i+'" class="'+(i===page?'on':'')+'">'+s+'</button>').join('')
   el('title').textContent=page?tabs[page]:'Platform overview'
+  if(page===7&&admin)return pricingPage().catch(error)
   if(page===6&&admin)return tokenizer().catch(error)
   if(page===5&&admin){
     el('content').innerHTML='<article><h2>Access requests</h2><p>Only approved accounts can sign in. Rejection blocks this username permanently.</p>'+
@@ -302,6 +304,47 @@ el('invite').onclick=()=>dialog('Invite user','<label>New username<input name="n
   pop.innerHTML='<h2>Invitation ready</h2><p>Use this code at the seller sign-up page with username <b>'+escapeText(f.get('name'))+'</b>.</p><label>Invitation code<input readonly value="'+escapeText(data.code)+'"></label><button id="done">Done</button>'
   el('done').onclick=()=>pop.close()
 })
+async function pricingPage(){
+  const host=el('content')
+  host.innerHTML='<article>Loading plans…</article>'
+  const {plans,proposals,coupons}=await api('api/pricing',{action:'list'})
+  if(page!==7)return
+  const limits={text:'AI text per hour',images:'Images per day',businesses:'Businesses',seats:'Employee seats',storage:'Storage in MB'}
+  const price=n=>'₹'+(n/100).toLocaleString('en-IN')
+  host.innerHTML='<article><div class="row"><h2>Subscription plans</h2><button class="primary" id="addPlan">New plan</button></div><p>Publishing updates limits immediately. Inactive plans keep existing access until expiry. Existing Razorpay agreements retain their prices.</p><p>Use Users → Billing for individual prices, trials and payments.</p></article><div class="cards">'+
+    Object.entries(plans).map(([name,v])=>'<article><h2>'+name+'</h2><p>'+(v.active===false?'Inactive':'Active')+'</p>'+
+      (name==='Free'?'₹0':v.monthly?price(v.monthly)+' / month · '+price(v.yearly)+' / year':'Draft rates · ₹'+proposals[name][0]+' / month · ₹'+proposals[name][1]+' / year')+
+      Object.entries(limits).map(([k,label])=>line(label,v[k])).join('')+'<button data-editplan="'+name+'">Edit plan</button></article>').join('')+
+    '</div><article><div class="row"><h2>Manual payment coupons</h2><button id="addCoupon">New coupon</button></div><p>Reusable until expiry. One discount per payment, applied after seller pricing.</p>'+
+    Object.entries(coupons).map(([code,c])=>'<div class="row line">'+code+' · '+c.plan+' · '+c.percent+'% · '+(c.active?'Expires '+when(c.until):'Disabled')+(c.active?'<button data-disable="'+code+'">Disable</button>':'')+'</div>').join('')+'</article>'
+  function edit(name){
+    const v=plans[name]||plans.Basic
+    const prices=name&&proposals[name]
+    dialog(name?'Edit '+name:'New plan',(name?'':'<label>Plan name<input required name="plan" pattern="[A-Z][A-Za-z0-9_\\-]{1,23}" placeholder="Starter"></label>')+
+      (name==='Free'?'':['monthly','yearly'].map((k,i)=>'<label>INR · '+k+'<input required type="number" min="1" step=".01" name="'+k+'" value="'+(name&&v[k]?v[k]/100:prices?.[i]??'')+'"></label>').join('')+
+      '<label><input type="checkbox" name="active" '+(!name||v.active!==false?'checked':'')+'> Active for new terms</label>')+
+      '<p>Set a limit to zero to disable that feature. At least one business is required.</p>'+
+      Object.entries(limits).map(([k,label])=>'<label>'+label+'<input type="number" required min="'+(k==='businesses'?1:0)+'" max="1000000" name="'+k+'" value="'+v[k]+'"></label>').join(''),
+      'Publish plan',async(f,pop)=>{
+        const data={action:'plan',plan:name||f.get('plan'),create:!name,active:f.has('active'),monthly:f.get('monthly'),yearly:f.get('yearly')}
+        for(const k in limits)data[k]=Number(f.get(k))
+        await api('api/pricing',data)
+        pop.close()
+      })
+  }
+  el('addPlan').onclick=()=>edit()
+  host.querySelectorAll('[data-editplan]').forEach(b=>b.onclick=()=>edit(b.dataset.editplan))
+  host.querySelectorAll('[data-disable]').forEach(b=>b.onclick=()=>{
+    const code=b.dataset.disable
+    api('api/pricing',{...coupons[code],code,action:'coupon',days:1,active:false}).then(loadState).catch(error)
+  })
+  el('addCoupon').onclick=()=>dialog('New discount','<label>Code<input required name="code" minlength="3" maxlength="24"></label><label>Plan<select name="plan">'+Object.keys(plans).slice(1).map(n=>'<option>'+n+'</option>').join('')+'</select></label><label>Discount %<input type="number" required min="1" max="99" name="percent"></label><label>Valid days<input type="number" required min="1" max="365" value="30" name="days"></label>','Create coupon',async(f,pop)=>{
+    const code=f.get('code').trim().toUpperCase()
+    if(coupons[code])throw Error('Choose a unique code.')
+    await api('api/pricing',{action:'coupon',code,active:true,plan:f.get('plan'),percent:Number(f.get('percent')),days:Number(f.get('days'))})
+    pop.close()
+  })
+}
 async function showBilling(u){
   const target=u.id
   const data=await api('api/billing',{target,action:'summary'})
@@ -319,12 +362,27 @@ async function showBilling(u){
   }
   dialog('Billing · '+u.name,details+(s?.managed?'<p>Managed by Razorpay. Cancellation stops renewal.</p>':
     '<label>Subscription plan<select name="plan">'+options(Object.keys(data.plans),data.plan)+'</select></label><label>Cycle<select name="cycle">'+options(['monthly','yearly'],s?.cycle)+'</select></label>'+
-    '<label><input type="checkbox" name="renew"> Extend current manual term</label><p>Manual grants replace the current term immediately without a charge. Free removes paid access.</p>'),
+    '<label>Action<select name="operation"><option value="grant">Change plan immediately</option><option value="renew">Extend manual term</option><option value="override">Set seller price</option><option value="trial">Start one-time trial</option><option value="payment">Record payment and apply term</option></select></label>'+
+    '<p id="quote"></p><div id="amountFields"><label>Amount in INR<input name="amount" type="number" step=".01" min="1"></label></div><div id="paymentFields"><label>Unique payment reference<input name="reference"></label><label>Coupon (optional)<input name="coupon"></label></div><label id="trialFields">Trial days<input type="number" name="days" min="1" max="90" value="14"></label><p>Changing plans replaces the current term. Payments extend matching manual terms. No money is collected here.</p>'),
     s?.managed?'Stop renewal':'Apply subscription',async(f,pop)=>{
       if(!confirm('Confirm subscription change for '+u.name+'?')){pop.querySelector('.primary').disabled=false;return}
-      await api('api/billing',{target,action:s?.managed?'cancel':f.has('renew')?'renew':'grant',plan:f.get('plan'),cycle:f.get('cycle')})
+      await api('api/billing',{target,action:s?.managed?'cancel':f.get('operation'),days:Number(f.get('days')),amount:f.get('amount'),reference:f.get('reference'),coupon:f.get('coupon')?.trim().toUpperCase(),plan:f.get('plan'),cycle:f.get('cycle')})
       pop.close()
     })
+  if(!s?.managed){
+    const form=el('popup').querySelector('form')
+    const update=()=>{
+      const f=new FormData(form),op=f.get('operation'),key=f.get('plan')+f.get('cycle')
+      el('quote').textContent=(data.overrides[key]?'Seller rate':'Plan rate')+' · '+(data.offers[key]?'₹'+data.offers[key]/100:f.get('plan')==='Free'?'₹0':'Unpublished')+(op==='override'?' · Clear amount to remove override.':'')
+      el('amountFields').hidden=!['payment','override'].includes(op)
+      el('paymentFields').hidden=op!=='payment'
+      el('trialFields').hidden=op!=='trial'
+      form.elements.amount.value=''
+      form.elements.coupon.value=''
+    }
+    form.querySelectorAll('select').forEach(b=>b.onchange=update)
+    update()
+  }
 }
 el('popup').onclose=()=>el('popup').replaceChildren()
 el('content').onclick=async e=>{

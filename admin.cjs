@@ -256,17 +256,17 @@ module.exports=async function administration({vault,branding,notifications,billi
       names.set(root,'Super Admin')
       const keys=rows.flatMap(u=>['cv:ai:'+u.id+':text','cv:ai:'+u.id+':images'])
       const counts=keys.length?await redis.mGet(keys):[]
-      const plans=Object.keys(billing.plans)
+      const catalog=await billing.catalog(),plans=Object.keys(catalog)
       const items=rows.map((u,i)=>{
         const p=profile(u)
         const role=u.source==='admin'?'Admin':u.source==='seller'?'Seller':p.role
         const admin=role==='Admin'
         if(p.pending||p.review||p.archived||p.role==='Auditor')return null
-        const cap=billing.plans[u.plan],limits=billing.aiLimits(cap,u.access_policy)
+        const cap=catalog[u.plan],limits=billing.aiLimits(cap,u.access_policy)
         const text=Number(counts[i*2]),images=Number(counts[i*2+1])
         const high=['text','images'].filter(k=>limits[k]>0&&(k==='text'?text:images)>=limits[k]*0.8)
         let advice=''
-        const next=plans[plans.indexOf(u.plan)+1]
+        const next=plans.find(n=>catalog[n].active!==false&&high.every(k=>catalog[n][k]>cap[k]))
         if(high.length&&!p.suspended&&role===p.role){
           advice=admin||!next||high.some(k=>u.access_policy?.[k]!=null&&u.access_policy[k]<=cap[k])?'Review limits':'Consider '+next
         }
@@ -389,6 +389,7 @@ module.exports=async function administration({vault,branding,notifications,billi
     check(id===root,403,'Super Admin access required.')
     check(req.method==='POST',404,'Not found')
     const data=await body(req,32000)
+    if(endpoint==='POST /admin/api/pricing')return send(await billing.pricing(id,data||{}))
     if(endpoint==='POST /admin/api/review'){
       const {target,decision}=data||{}
       check(typeof target==='string'&&/^[1-9]\d{0,17}$/.test(target)&&target!==root&&['approve','reject'].includes(decision),400,'Invalid review.')

@@ -31,6 +31,44 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
       payment text UNIQUE NOT NULL, invoice text, amount integer NOT NULL, paid timestamptz NOT NULL);
   `)
   await sql('ALTER TABLE cv_subscriptions ADD COLUMN IF NOT EXISTS gateway text')
+  await sql('CREATE TABLE IF NOT EXISTS cv_pricing(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, kind text, code text, config jsonb NOT NULL, UNIQUE(kind,code))')
+  const proposals={Basic:[499,4999],Pro:[999,9999],Enterprise:[2499,24999]}
+  async function catalog(q=sql,kind='plan'){
+    const rows=(await q('SELECT code,config FROM cv_pricing WHERE kind=$1 ORDER BY id',kind)).rows
+    return {...(kind==='plan'?plans:{}),...Object.fromEntries(rows.map(r=>[r.code,r.config]))}
+  }
+  const valid=name=>typeof name==='string'&&/^[A-Z][A-Za-z0-9_-]{1,23}$/.test(name)
+  function rupees(value){
+    check(typeof value==='string'&&/^[1-9]\d{0,6}(\.\d{1,2})?$/.test(value),400,'Enter a positive INR price of at least ₹1.')
+    return Math.round(Number(value)*100)
+  }
+  async function save(q,kind,code,value,admin){
+    await q('INSERT INTO cv_pricing(kind,code,config) VALUES($1,$2,$3) ON CONFLICT(kind,code) DO UPDATE SET config=excluded.config',kind,code,JSON.stringify(value))
+    await q('INSERT INTO cv_audit(owner,event) VALUES($1,$2)',admin,'Pricing · '+kind+' · '+code+' updated')
+    return {ok:true}
+  }
+  async function pricing(admin,d){
+    if(d.action==='list')return {plans:await catalog(),coupons:await catalog(sql,'coupon'),proposals}
+    return locked(admin,async(_,q)=>{
+      const all=await catalog(q),p=d.plan
+      check(valid(p),400,'Use a plan name starting with a capital letter.')
+      if(d.action==='coupon'){
+        check(all[p]&&p!=='Free'&&typeof d.code==='string'&&/^[A-Z0-9_-]{3,24}$/.test(d.code)&&Number.isInteger(d.percent)&&d.percent>=1&&d.percent<=99&&Number.isInteger(d.days)&&d.days>=1&&d.days<=365,400,'Check coupon details.')
+        return save(q,'coupon',d.code,{plan:p,percent:d.percent,until:Date.now()+d.days*86400000,active:d.active===true},admin)
+      }
+      check(d.action==='plan'&&(d.create?!Object.keys(all).some(n=>n.toLowerCase()===p.toLowerCase())&&Object.keys(all).length<64:!!all[p]),409,'Check plan name or refresh pricing.')
+      const value={active:p==='Free'||d.active===true}
+      for(const k of Object.keys(plans.Free)){
+        check(Number.isInteger(d[k])&&d[k]>=(k==='businesses'?1:0)&&d[k]<=1000000,400,'Invalid limit for '+k)
+        value[k]=d[k]
+      }
+      if(p!=='Free')for(const c of cycles)value[c]=rupees(d[c])
+      return save(q,'plan',p,value,admin)
+    })
+  }
+  async function rates(owner,q=sql){
+    return (await q("SELECT config FROM cv_pricing WHERE kind='seller' AND code=$1",String(owner))).rows[0]?.config||{}
+  }
   function gateway(env){
   const key=env.RAZORPAY_KEY_ID,secret=env.RAZORPAY_KEY_SECRET,hook=env.RAZORPAY_WEBHOOK_SECRET
   const ready=!!(key&&secret&&hook&&['test','live'].includes(env.RAZORPAY_MODE)&&key.startsWith('rzp_'+env.RAZORPAY_MODE+'_'))
@@ -76,10 +114,10 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
   const ongoing=sub=>sub?.provider&&!closed.includes(sub.status)
   async function aiPolicy(owner,policy){
     const plan=effective(await latest(owner))
-    return {globalAI:plan==='Free',limits:aiLimits(plans[plan],policy)}
+    return {globalAI:plan==='Free',limits:aiLimits((await catalog())[plan],policy)}
   }
   async function limits(owner,q=sql){
-    return plans[effective(await latest(owner,q))]
+    return (await catalog(q))[effective(await latest(owner,q))]
   }
   async function capacity(owner,kind,q){
     const cap=await limits(owner,q)
@@ -104,16 +142,19 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
     const payments=(await sql(`SELECT p.payment,p.invoice,p.amount,p.paid,s.plan,s.cycle FROM cv_payments p
       JOIN cv_subscriptions s ON p.subscription=s.id WHERE s.owner=$1 ORDER BY paid DESC`,owner)).rows
     const history=(await sql('SELECT plan,cycle,created,status,expires FROM cv_subscriptions WHERE owner=$1 ORDER BY id DESC LIMIT 20',owner)).rows
-    const prices={}
+    const prices={},offers={},all=await catalog(),overrides=await rates(owner)
+    const plans=Object.fromEntries(Object.entries(all).filter(([,v])=>v.active!==false))
+    for(const [name,v] of Object.entries(plans))for(const c of cycles)offers[name+c]=overrides[name+c]??v[c]
     const {configured,price,mode,customer}=await currentGateway(owner)
     const active=await service('Razorpay')
     const checkout=configured&&active
     if(!admin&&checkout)await Promise.all(Object.keys(plans).slice(1).flatMap(p=>cycles.map(async c=>{
-      prices[p+c]=await price(p,c).catch(()=>null)
+      const remote=await price(p,c).catch(()=>null)
+      if(!offers[p+c]||offers[p+c]===remote)prices[p+c]=remote
     })))
     const usageAI=(await sql("SELECT kind,provider,count(*) AS count,sum(paise) AS total FROM cv_ai_usage WHERE owner=$1 AND created>=date_trunc('month',now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' GROUP BY kind,provider ORDER BY kind,provider",owner)).rows
-    return {usageAI,plan,plans,prices,history,payments,customerMode:active&&customer?customer.CUSTOMER_KEY_ID.split('_')[1]:null,mode:checkout?mode:'manual',
-      limits:{...plans[plan],...aiLimits(plans[plan],usage.access_policy)},
+    return {offers,overrides:admin?overrides:undefined,usageAI,plan,plans,prices,history,payments,customerMode:active&&customer?customer.CUSTOMER_KEY_ID.split('_')[1]:null,mode:checkout?mode:'manual',
+      limits:{...all[plan],...aiLimits(all[plan],usage.access_policy)},
       used:{text:Number(text),images:Number(images),businesses:Number(usage.businesses),seats:Number(usage.seats),storage:Number(usage.bytes)/1048576},
       subscription:sub&&{plan:sub.plan,cycle:sub.cycle,status:!sub.provider&&sub.plan!=='Free'&&plan==='Free'?'expired':sub.status,
         expires:sub.expires,renews:sub.stopping?null:sub.renews,stopping:sub.stopping,managed:!!ongoing(sub),
@@ -156,15 +197,46 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
         await log('Subscription cancellation requested · '+sub.plan)
         return {ok:true}
       }
+      const all=await catalog(q)
+      const overrides=await rates(owner,q)
+      if(admin&&action==='override'){
+        check(valid(plan)&&all[plan]&&plan!=='Free'&&cycles.includes(cycle),400,'Choose a paid plan.')
+        if(input.amount==='')delete overrides[plan+cycle]
+        else overrides[plan+cycle]=rupees(input.amount)
+        return save(q,'seller',String(owner),overrides,admin)
+      }
       check(!ongoing(sub),409,'End the Razorpay subscription before changing plans.')
-      check(Object.hasOwn(plans,plan)&&cycles.includes(cycle),400,'Choose a valid plan and cycle.')
+      check(valid(plan)&&all[plan]&&all[plan].active!==false&&cycles.includes(cycle),400,'Choose a valid plan and cycle.')
+      let due=overrides[plan+cycle]??all[plan][cycle]
       if(admin){
-        check(action==='grant'||action==='renew',400,'Choose a subscription action.')
-        const renew=action==='renew'
+        const trial=action==='trial',paid=action==='payment'
+        if(trial){
+          check(plan!=='Free'&&effective(sub)==='Free'&&Number.isInteger(input.days)&&input.days>=1&&input.days<=90,400,'Choose 1–90 trial days for a Free seller.')
+          check(!(await q("SELECT 1 FROM cv_pricing WHERE kind='trial' AND code=$1",String(owner))).rowCount,409,'Trial already used.')
+          await save(q,'trial',String(owner),{plan},admin)
+        }
+        if(paid){
+          check(due&&typeof input.reference==='string'&&/^[A-Za-z0-9_-]{3,60}$/.test(input.reference),400,'Publish a price or set an override and enter a payment reference.')
+          if(input.coupon){
+            const discount=(await catalog(q,'coupon'))[input.coupon]
+            check(discount?.active&&discount.plan===plan&&discount.until>Date.now(),400,'Invalid or expired coupon.')
+            due=Math.round(due*(100-discount.percent)/100)
+          }
+          check(rupees(input.amount)===due,409,'Expected payment ₹'+(due/100).toFixed(2))
+        }
+        check(trial||paid||action==='grant'||action==='renew',400,'Choose a subscription action.')
+        const renew=action==='renew'||(paid&&sub?.plan===plan&&sub.cycle===cycle&&!sub.provider)
         check(!renew||(sub?.plan===plan&&sub?.cycle===cycle&&!sub.provider&&plan!=='Free'),409,'Select the current manual plan and cycle to extend.')
-        const end=plan==='Free'?null:nextPeriod(renew&&sub.expires>new Date()?sub.expires:new Date(),cycle)
+        const end=trial?new Date(Date.now()+input.days*86400000):plan==='Free'?null:nextPeriod(renew&&sub.expires>new Date()?sub.expires:new Date(),cycle)
         if(sub&&!sub.provider)await q("UPDATE cv_subscriptions SET status='replaced' WHERE id=$1",sub.id)
-        await q("INSERT INTO cv_subscriptions(owner,plan,cycle,status,expires) VALUES($1,$2,$3,'manual',$4)",owner,plan,cycle,end)
+        const term=await q('INSERT INTO cv_subscriptions(owner,plan,cycle,status,expires,price) VALUES($1,$2,$3,$4,$5,$6) RETURNING id',owner,plan,cycle,trial?'trial':'manual',end,paid?due:null)
+        if(paid){
+          const receipt='manual_'+input.reference
+          const result=await q('INSERT INTO cv_payments(subscription,payment,amount,paid) VALUES($1,$2,$3,now()) ON CONFLICT DO NOTHING',term.rows[0].id,receipt,due)
+          check(result.rowCount,409,'Payment reference already recorded.')
+          await notifications.add(q,owner,'Payments','Payment recorded',plan+' · ₹'+(due/100).toFixed(2))
+          await log('Payment · '+receipt+' · ₹'+due/100+(input.coupon?' · '+input.coupon:''))
+        }
         await notifications.add(q,owner,'Subscriptions','Subscription updated',plan==='Free'?'Your account is now on Free.':plan+' · '+cycle+' · ends '+end.toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'}))
         await log('Manual subscription · '+action+' · '+plan+' · '+cycle)
         return {ok:true}
@@ -174,7 +246,7 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
       const {price,api,planId,custom}=await currentGateway(owner,q)
       check(api,503,'New checkout is disabled.')
       const amount=await price(plan,cycle,true)
-      check(amount&&amount===input.amount,409,'Checkout unavailable or price changed. Refresh billing.')
+      check(amount&&(!due||amount===due)&&amount===input.amount,409,'Checkout unavailable or price changed. Refresh billing.')
       const remote=planId(plan,cycle)
       const s=await api('subscriptions',{plan_id:remote,total_count:cycle==='monthly'?120:10,quantity:1,customer_notify:true,expire_by:Math.floor(Date.now()/1000)+86400})
       check(/^sub_[a-zA-Z0-9]+$/.test(s.id)&&s.plan_id===remote&&hosted(s.short_url),502,'Invalid checkout response.')
@@ -217,5 +289,5 @@ module.exports=async function billing({vault,service,notifications,sql,one,redis
     })
     return {ok:true}
   }
-  return {plans,configured:platform.configured,mode:platform.ready?platform.mode:null,limits,aiPolicy,aiLimits,capacity,summary,manage,webhook}
+  return {catalog,pricing,plans,configured:platform.configured,mode:platform.ready?platform.mode:null,limits,aiPolicy,aiLimits,capacity,summary,manage,webhook}
 }

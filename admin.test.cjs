@@ -308,6 +308,33 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await call(billingPath,200,admin,{...grant,plan:'Free'})
   assert.equal((await billingState()).plan,'Free')
   {
+    const path='/super-admin/api/pricing'
+    const rate={action:'plan',create:true,plan:'Starter',active:true,monthly:'200',yearly:'2000',text:22,images:0,storage:80,businesses:3,seats:0}
+    await call(path,401,sc,rate)
+    await call(path,400,admin,{...rate,monthly:'-20'})
+    await call(path,200,admin,rate)
+    const term={...grant,plan:rate.plan}
+    await call(billingPath,200,admin,{...term,action:'override',amount:'150'})
+    assert.equal((await billingState()).offers.Startermonthly,15000)
+    await call(billingPath,200,admin,{...term,action:'trial',days:7})
+    assert.equal((await billingState()).limits.images,0)
+    await call(billingPath,200,admin,{...grant,plan:'Free'})
+    await call(billingPath,409,admin,{...term,action:'trial',days:7})
+    await call(path,200,admin,{action:'coupon',plan:'Starter',code:'SAVE20',active:true,days:5,percent:20})
+    const paid={...term,action:'payment',coupon:'SAVE20',reference:'test123',amount:'120'}
+    await call(billingPath,409,admin,{...paid,amount:'125'})
+    await call(billingPath,200,admin,paid)
+    const bill=await billingState()
+    assert.equal(bill.payments[0].amount,12000)
+    await call(billingPath,409,admin,paid)
+    assert.equal((await billingState()).subscription.expires,bill.subscription.expires)
+    await call(path,200,admin,{...rate,create:false,active:false})
+    assert.equal((await billingState()).plan,'Starter')
+    assert.equal((await billingState()).plans.Starter,undefined)
+    await call(billingPath,400,admin,term)
+    await call(billingPath,200,admin,{...grant,plan:'Free'})
+  }
+  {
     const access={target,role:'Seller',suspended:false,plan:'Standard',text:30,images:5}
     for(const flag of ['blockChat','blockImages']){
       await call('/super-admin/api/account',200,admin,{...access,[flag]:true})
@@ -361,6 +388,10 @@ test('admin separation, account permissions, invitations, maintenance and browse
   await click('Users')
   await page.getByLabel('Search users').fill(seller.name)
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  await click('Plans & pricing')
+  await page.locator('[data-editplan="Basic"]').click()
+  await page.getByLabel('INR · monthly').waitFor()
+  await click('Cancel')
   await click('Tokenizer')
   await page.getByText('Seller usage by creator').waitFor()
   await click('Users')
@@ -412,6 +443,7 @@ test('admin separation, account permissions, invitations, maintenance and browse
   assert.equal(Number(meter.find(r=>r.id===target).tokens),25)
   await call('/admin/api/overview',401,admin)
   await call('/admin/api/service',403,staff,{name:'Resend',active:false})
+  await call('/admin/api/pricing',403,staff,{action:'list'})
   await call('/admin/api/billing',403,staff,grant)
   await call('/admin/api/account',403,staff,policy)
   await call('/admin/api/status',403,staff,{target,suspended:true})
